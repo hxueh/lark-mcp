@@ -16,7 +16,7 @@ import { parse } from 'smol-toml';
 
 export const DEFAULT_FILE = '/etc/lark-mcp/config.toml';
 
-const TOP = ['public_url', 'secret_key', 'port', 'host', 'data_dir', 'allowed_redirects', 'allow_bot',
+const TOP = ['public_url', 'secret_key', 'port', 'host', 'data_dir', 'allowed_redirects', 'allowed_users', 'allow_bot',
   'command_timeout_seconds', 'max_output_kb', 'max_upload_mb', 'max_command_files_mb', 'max_downloads_mb',
   'max_concurrent', 'max_concurrent_per_user', 'download_ttl_minutes', 'lark_cli_path'];
 // accounts_url and open_url are only for testing against a mock server.

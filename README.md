@@ -491,6 +491,7 @@ You also need at least one app (one brand), in its section:
 |---|---|---|
 | `scopes` under `[feishu]` / `[lark]` | the needed scopes the app has enabled | A list of scopes to request at sign-in, e.g. `["offline_access", "im:chat:read"]`, instead of reading them from the app. `offline_access` is always added. |
 | `allowed_redirects` | Claude's and ChatGPT's callback URLs, plus `localhost 127.0.0.1 [::1]` | Which apps may register as connectors. A list, e.g. `["https://claude.ai/api/mcp/auth_callback", "localhost"]`. Full URLs must match exactly; a bare host (meant for localhost, where clients choose their own port) allows any path and port on exactly that host. `*` allows anything. See [security](#security-model). |
+| `allowed_users` | `[]` (anyone) | Who may use the server. A list of each person's `open_id`, `union_id`, `user_id` or email, e.g. `["alice@example.com", "ou_1234…"]`, compared without regard to case. Anyone else gets a refusal page when they sign in, which shows the ID to add, and the server log lists all their IDs. Emails only match if the app has `contact:user.email:readonly` enabled, and `user_id` needs `contact:user.employee_id:readonly`; when `allowed_users` is set, these are asked for at sign-in if enabled (add them yourself if you set `scopes`). `open_id` always works, but differs per app. The list is checked on every request, so removing someone takes effect after a restart. Empty lets in anyone who can sign in to your apps. |
 | `allow_bot` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
 | `command_timeout_seconds` | `120` | A command is stopped after this long. |
 | `max_output_kb` | `200` | Output beyond this is cut off, and the model is told to narrow it, e.g. with `--jq` or paging. |
@@ -641,6 +642,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/config.toml` together
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
 - Deleting is possible, but only through the `<area>_write` tools, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the delete commands (most are in `NEEDS_YES`) from `src/commands.js` and restart.
+- With `allowed_users` set, only the people on it can sign in or keep using the server.
 - Bot identity is off unless `allow_bot = true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
