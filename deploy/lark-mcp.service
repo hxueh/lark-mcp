@@ -12,8 +12,9 @@ WorkingDirectory=/opt/lark-mcp
 Environment=DATA_DIR=/var/lib/lark-mcp
 StateDirectory=lark-mcp
 StateDirectoryMode=0700
-# systemd reads .env as root and passes the settings in, so .env can be readable by root only.
-EnvironmentFile=/opt/lark-mcp/.env
+# Settings. systemd reads the file as root and gives the service a private copy (in
+# $CREDENTIALS_DIRECTORY), so /etc/lark-mcp can stay readable by root only. Needs systemd 247 or newer.
+LoadCredential=config.toml:/etc/lark-mcp/config.toml
 # The single-file executable from a GitHub release (see README). If you installed from source
 # instead, use this line in its place:
 # ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning src/index.js

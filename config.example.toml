@@ -1,0 +1,43 @@
+# Settings for lark-mcp.
+# On a server: copy to /etc/lark-mcp/config.toml (readable by root only) and fill it in.
+# To try it locally with `npm start`: copy to config.toml in the source folder.
+
+# The public HTTPS address of this server (no trailing slash).
+public_url = "https://mcp.example.com"
+
+# Random secret used to encrypt stored tokens. Generate with: openssl rand -hex 32
+# Changing it later signs everyone out.
+secret_key = ""
+
+# Optional settings, with their defaults. To change one, remove the # in front of it.
+# (They must stay above the first [section]: a line below [feishu] belongs to [feishu].)
+# port = 8787
+# host = "127.0.0.1"
+# data_dir = "./data"                # the systemd unit sets /var/lib/lark-mcp
+# allowed_redirects = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect", "https://platform.openai.com/apps-manage/oauth", "localhost", "127.0.0.1", "[::1]"]
+# allow_bot = false
+# command_timeout_seconds = 120
+# max_output_kb = 200
+# max_upload_mb = 10
+# max_command_files_mb = 500
+# max_downloads_mb = 2000
+# max_concurrent = 8
+# max_concurrent_per_user = 3
+# download_ttl_minutes = 60
+# lark_cli_path = ""
+
+# Feishu (China) app, from https://open.feishu.cn/app.
+# To turn Feishu off, delete this section or leave app_id empty.
+[feishu]
+app_id = ""
+app_secret = ""
+# Optional: which user scopes to request at sign-in.
+# Default: the scopes the commands need that are enabled on the app (read from its settings), plus offline_access.
+# scopes = ["offline_access", "calendar:calendar.event:read"]
+
+# Lark (international) app, from https://open.larksuite.com/app.
+# To turn Lark off, delete this section or leave app_id empty.
+[lark]
+app_id = ""
+app_secret = ""
+# scopes = []
