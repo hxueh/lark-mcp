@@ -1,6 +1,7 @@
 // Talking to Feishu / Lark: OAuth login, token refresh, user info, and scope discovery.
 import { config } from './config.js';
 import { db, decrypt, encrypt, now } from './store.js';
+import { NEEDED_SCOPES } from './commands.js';
 
 export class UpstreamError extends Error {}
 
@@ -126,7 +127,11 @@ export async function loginScopes(brand) {
     if (cached && cached.at > Date.now() - 10 * 60 * 1000) {
       scopes = cached.scopes;
     } else {
-      scopes = await fetchAppUserScopes(brand);
+      // Only the enabled scopes that this server's commands actually use.
+      const enabled = await fetchAppUserScopes(brand);
+      scopes = enabled.filter((sc) => NEEDED_SCOPES.has(sc));
+      const missing = [...NEEDED_SCOPES].filter((sc) => !enabled.includes(sc));
+      if (missing.length) console.warn(`[${brand}] Scopes not enabled on the app (the commands that need them won't work): ${missing.join(' ')}`);
       scopeCache.set(brand, { at: Date.now(), scopes });
     }
   }

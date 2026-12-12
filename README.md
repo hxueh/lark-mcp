@@ -2,7 +2,7 @@
 
 A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom connectors work with **Feishu (飞书)** and **Lark**. It does this by running the official [lark-cli](https://github.com/larksuite/cli).
 
-- **Everything lark-cli can do:** messages and group chats, docs, calendar, mail, tasks, drive, wiki, sheets, base (bitable), slides, whiteboards, OKR, meetings and minutes, approval, attendance. Any of the 2,500+ Open Platform APIs can also be called directly.
+- **The everyday features:** messages, calendar, docs, drive, wiki, sheets, base (bitable), tasks, mail, people, and meeting minutes and notes. That's 71 hand-picked lark-cli commands; everything else is switched off.
 - **Each person uses their own account.** Connectors sign in with standard MCP OAuth, and the server hands the actual sign-in to Feishu or Lark. Every command runs as that person, with exactly their permissions.
 - **Feishu and Lark from one URL.** Users choose which one to sign in with. You can enable one or both.
 - **Simple to run.** One Node.js process and one SQLite file, with no Docker and no external database. Run it with systemd behind Caddy (or nginx).
@@ -83,59 +83,79 @@ Feishu/Lark only issue refresh tokens if the app has **`offline_access`** and **
 
 ## What the model can do
 
-The server provides two tools, and the connector shows the signed-in user's name to the model.
+The server offers a fixed list of 71 commands, chosen from lark-cli's high-level commands for everyday work. Anything not on the list is refused. That includes raw API calls, admin and sharing settings, deleting things, OKR, approval, slides and whiteboards.
 
-### `lark_read`: read-only
+| Area | Look up (`lark_read`) | Create, change or send (`lark_run`) |
+|---|---|---|
+| Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` | `+create` `+update` `+rsvp` |
+| Messages | `+chat-search` `+chat-list` `+chat-messages-list` `+threads-messages-list` `+messages-search` `+messages-mget` `+messages-resources-download` | `+messages-send` `+messages-reply` |
+| Docs | `+search` `+fetch` `+media-download` | `+create` `+update` |
+| Drive | `+inspect` `+download` `+export` `+list-comments` | `+upload` `+add-comment` |
+| Wiki | `+space-list` `+node-list` `+node-get` | `+node-create` |
+| Sheets | `+workbook-info` `+sheet-info` `+cells-get` `+csv-get` `+cells-search` | `+cells-set` `+workbook-create` |
+| Base (bitable) | `+base-get` `+table-list` `+field-list` `+record-list` `+record-search` `+record-get` | `+record-batch-create` `+record-batch-update` |
+| Tasks | `+get-my-tasks` `+search` | `+create` `+update` `+complete` `+comment` `+assign` |
+| Mail | `+triage` `+message` `+messages` `+thread` | `+draft-create` `+send` `+reply` `+reply-all` |
+| People | `+search-user` `+get-user` | — |
+| Minutes | `+search` `+detail` | — |
+| Meetings | `+search` `+detail` | — |
+| Meeting notes | `+detail` `+transcript` | — |
 
-`lark_read` runs commands that lark-cli marks as **read**: listing, searching and fetching. It also runs discovery commands such as `--help`, `schema` and `skills`. It **refuses** anything lark-cli marks as `write` or `high-risk-write`, and tells the model to use `lark_run` instead.
+The full list, with a one-line description of each command, is in [`src/commands.js`](src/commands.js). To add or remove a command, see [changing the commands](#changing-the-commands).
 
-Because it can't change anything, you can set it to *always allow* in Claude or ChatGPT.
+### The tools
 
-### `lark_run`: anything, including changes
+The model gets three tools. Each command list appears in the tool's description, and the `command` field only accepts commands from that list.
 
-`lark_run` runs any command, including ones that send messages, create, edit or delete. It is marked as destructive, so clients ask for confirmation by default. Commands that lark-cli marks **`high-risk-write`** also need `--yes`. The model is told to add `--yes` only after the user has confirmed.
+| Tool | What it does |
+|---|---|
+| `lark_read` | Looks things up: the read commands above. It can't change anything, so you can set it to *always allow* in Claude or ChatGPT. |
+| `lark_run` | Creates, changes or sends: the write commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. |
+| `lark_help` | Shows any listed command's flags and examples. It runs nothing against Feishu/Lark. |
 
-### Arguments
+Mail is safe by default: `mail +send`, `+reply` and `+reply-all` save a **draft** unless the model adds `--confirm-send`. The model is told to do that only after the user confirms.
 
-Both tools take the same input:
+### Input
 
 ```json
 {
-  "args": ["im", "+messages-send", "--chat-id", "oc_xxx", "--text", "Hello team"],
+  "command": "im +messages-send",
+  "flags": ["--chat-id", "oc_xxx", "--text", "Hello team"],
   "files": [{ "name": "report.md", "text": "# Weekly report\n…" }]
 }
 ```
 
-- **`args`**: lark-cli arguments as a list, without the leading `lark-cli`. They are passed straight to the program with no shell, so no quoting or escaping is needed.
-- **`files`** (optional): files placed in the working directory before the command runs. Use `text` for text and `base64` for binary. Commands refer to them by name, e.g. `--file report.md` or `--content @msg.json`.
-- **Files the command writes** come back as download links on your domain, e.g. from `drive +download`, `drive +export` or `docs +fetch` with an output path. The links expire after 60 minutes by default.
+- **`command`**: one of the listed commands.
+- **`flags`**: the command's flags, one item per argument. They go straight to lark-cli with no shell, so no quoting or escaping is needed.
+- **`files`** (`lark_run` only, optional): files placed in the working directory before the command runs. Use `text` for text and `base64` for binary. Flags refer to them by name, e.g. `--file report.md` or `--content @msg.json`.
+- **Files the command writes** come back as download links on your domain, e.g. from `drive +download`, `drive +export` or `note +transcript`. The links expire after 60 minutes by default.
 
 ### Examples
 
 | The user asks | The model calls |
 |---|---|
-| "What's on my calendar today?" | `lark_read ["calendar", "+agenda"]` |
-| "Find the Q3 planning doc" | `lark_read ["drive", "+search", "--query", "Q3 planning"]` |
-| "Summarize this doc: https://…/docx/…" | `lark_read ["docs", "+fetch", "--url", "https://…"]` |
-| "Send 'Deploy done' to the release group" | `lark_run ["im", "+messages-send", "--chat-id", "oc_…", "--text", "Deploy done"]` |
-| "What parameters does this API take?" | `lark_read ["schema", "calendar.events.list"]` |
-| Anything without a ready-made command | `lark_read ["api", "GET", "/open-apis/…"]` or `lark_run ["api", "POST", "/open-apis/…", "--data", "{…}"]` |
+| "What's on my calendar today?" | `lark_read` `calendar +agenda` |
+| "Find the Q3 planning doc" | `lark_read` `docs +search` `["--query", "Q3 planning"]` |
+| "Summarize this doc: https://…/docx/…" | `lark_read` `docs +fetch` `["--url", "https://…"]` |
+| "What did we decide in yesterday's design review?" | `lark_read` `vc +search`, then `minutes +detail` |
+| "Send 'Deploy done' to the release group" | `lark_read` `im +chat-search` to find the chat, then `lark_run` `im +messages-send` `["--chat-id", "oc_…", "--text", "Deploy done"]` |
+| "Draft a reply to Alice's email" | `lark_run` `mail +reply` (saved as a draft) |
 
-The exact flags come from lark-cli. The model looks them up with `--help` and reads lark-cli's built-in guides with `["skills", "read", "lark-im"]`.
+### What else is refused
 
-### Commands that are blocked
-
-The server refuses these commands:
-
-- **`auth`, `config`, `profile`, `update`, `doctor`, `completion`**: these manage lark-cli's own setup, which the server handles.
-- **`apps`**: it clones git repositories and runs `npm`/`npx` on the server, so a user could use it to run their own code there.
-- **`event`**: it starts background processes that keep running after the command ends.
-
-The server also refuses:
-
-- **Flags placed before the command**, e.g. `["--profile", "x", "update"]`. The command must come first, so the check above can't be sidestepped.
+- **Bare words after the command.** Only flags may follow it.
 - **File paths outside the working directory** that point at places shared between users: `/tmp`, `/var/tmp`, `/dev/shm` and `~/…`. Plain file names work, e.g. `--file report.pdf`.
 - **Acting as the app's bot** (`--as bot`), unless you set `ALLOW_BOT=true`.
+
+### Changing the commands
+
+The list lives in [`src/commands.js`](src/commands.js). Each line looks like this:
+
+```js
+['calendar +agenda', 'read', "your agenda (today by default)", ["calendar:calendar.event:read"]],
+```
+
+The four parts are the command, whether it only reads (`'read'`) or changes things (`'write'`), a short description for the model, and the scopes it needs. lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, and copy them from there. Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
 
 ---
 
@@ -168,8 +188,25 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
    - On the same page, make sure **Refresh user_access_token** (刷新 user_access_token) is **on**.
 4. **Enable permissions**
    - Feishu: 权限管理. Lark: *Permissions & Scopes*.
-   - Enable **`offline_access`**, plus every **user-identity** (用户身份) scope you want people to be able to use, e.g. calendar, messages, docs, drive, mail, tasks, wiki, sheets, base.
-   - Only enable what you need. Users are asked to approve these scopes when they sign in.
+   - Enable these **user-identity** (用户身份) scopes. They are exactly what the commands need. You can leave out a whole area you don't want; its commands then just won't work.
+
+     ```
+     offline_access
+     base:app:read base:field:read base:record:create base:record:read base:record:update base:table:read
+     calendar:calendar.event:create calendar:calendar.event:read calendar:calendar.event:reply calendar:calendar.event:update calendar:calendar.free_busy:read
+     contact:user.basic_profile:readonly contact:user:search
+     docs:document.comment:create docs:document.comment:read docs:document.comment:write_only docs:document.content:read docs:document.media:download docs:document:export docs:permission.member:auth
+     docx:document:create docx:document:readonly docx:document:write_only
+     drive:drive.metadata:readonly drive:file:download drive:file:upload
+     im:chat:read im:message im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read im:message.send_as_user im:message:readonly
+     mail:user_mailbox.message.address:read mail:user_mailbox.message.body:read mail:user_mailbox.message.subject:read mail:user_mailbox.message:modify mail:user_mailbox.message:readonly mail:user_mailbox.message:send mail:user_mailbox:readonly
+     minutes:minutes.artifacts:read minutes:minutes.basic:read minutes:minutes.search:read
+     search:docs:read search:message
+     sheets:spreadsheet:create sheets:spreadsheet:read sheets:spreadsheet:write_only
+     task:comment:write task:task:read task:task:write
+     vc:meeting.meetingevent:read vc:meeting.search:read vc:note:read vc:record:readonly
+     wiki:node:create wiki:node:read wiki:node:retrieve wiki:space:read wiki:space:retrieve
+     ```
 5. **Set who can use it**
    - Feishu: 版本管理与发布 → 可用范围. Lark: *Version Management & Release → Availability*.
    - Choose which people or departments can use the app. Anyone outside this range can't sign in.
@@ -177,7 +214,7 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
    - Create a version and submit it for release. Your organization's admin may need to approve it.
    - Permission and security changes only take effect after a new version is published.
 
-**Which scopes are requested at sign-in.** By default the server reads your app's settings and requests **every user scope the app has enabled**, plus `offline_access`. Change the app's scopes and the next sign-in picks up the change. The server checks again every 10 minutes. If reading the app's settings fails, the sign-in page shows an error. In that case, list the scopes yourself in `FEISHU_SCOPES` / `LARK_SCOPES` (space-separated). Feishu/Lark allow at most 200 scopes per sign-in.
+**Which scopes are requested at sign-in.** The server reads your app's settings and requests the scopes that are both **enabled on the app** and **needed by the commands**, plus `offline_access`. Other scopes enabled on the app aren't requested. Scopes the commands need but the app lacks are listed in the log at the first sign-in. Change the app's scopes and the next sign-in picks up the change; the server checks again every 10 minutes. If reading the app's settings fails, the sign-in page shows an error. In that case, list the scopes yourself in `FEISHU_SCOPES` / `LARK_SCOPES` (space-separated).
 
 > **Who can sign in:** a custom app (自建应用) only accepts users from the organization that created it. To let people from *other* organizations connect, you need a marketplace app (商店应用 / store app), which goes through Feishu/Lark's review. That is outside the scope of this README.
 
@@ -354,7 +391,7 @@ You also need at least one app (one brand):
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `FEISHU_SCOPES`, `LARK_SCOPES` | every enabled user scope | Space-separated scopes to request at sign-in. `offline_access` is always added. |
+| `FEISHU_SCOPES`, `LARK_SCOPES` | the needed scopes the app has enabled | Space-separated scopes to request at sign-in, instead of reading them from the app. `offline_access` is always added. |
 | `ALLOWED_REDIRECTS` | Claude's and ChatGPT's callback URLs, plus `localhost 127.0.0.1 [::1]` | Which apps may register as connectors. Space-separated. Full URLs must match exactly; a bare host (meant for localhost, where clients choose their own port) allows any path and port on exactly that host. `*` allows anything. See [security](#security-model). The old name `ALLOWED_REDIRECT_HOSTS` still works. |
 | `ALLOW_BOT` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
 | `COMMAND_TIMEOUT_SECONDS` | `120` | A command is stopped after this long. |
@@ -456,7 +493,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 **Isolation between users and from the server**
 - Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards. Its own temporary files go into that call's private folder.
 - The process is started directly, with no shell, so arguments can't inject commands.
-- lark-cli gets an empty `PATH`, so it can't start other programs such as `git`, `npm` or `npx`. The commands that would do so (`apps`, and `event`'s background process) are blocked as well.
+- Only the listed commands can run, and lark-cli gets an empty `PATH`, so it can't start other programs such as `git`, `npm` or `npx`.
 - lark-cli only lets commands use local files in its working directory, `/tmp` and `~/files`. The last two would be shared between users, so:
   - the systemd unit gives the service an empty, read-only `/tmp`;
   - the server makes sure `~/files` can't exist in the service account's home;
@@ -503,14 +540,14 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 | DNS or connection errors in the log right after installing | The unit blocks private networks. If your server's DNS resolver has a private address, use systemd-resolved (Ubuntu's default), or remove that range from `IPAddressDeny` in the unit. |
 | `Too many requests at once` / `commands running` | One person has more than the allowed number of requests or commands open. Wait, or raise `MAX_CONCURRENT_PER_USER`. |
 | `[files not kept]` / `[stopped: the command wrote more than …]` | A command wrote more files than `MAX_COMMAND_FILES_MB`, or the server is holding `MAX_DOWNLOADS_MB` of download links. Narrow the command, wait for links to expire, or raise the limit. |
-| `"apps" is disabled` / `"event" is disabled` | Working as intended; see [blocked commands](#commands-that-are-blocked). |
 | Sign-in page: `Could not read the scopes enabled on the … app` | Either the App ID or Secret is wrong, or the app can't read its own settings. Check the credentials, or set `FEISHU_SCOPES` / `LARK_SCOPES`. |
 | Feishu/Lark shows error **20029** | The redirect URL isn't registered. Add `https://mcp.example.com/oauth/callback` to the app's security settings exactly, and publish. |
 | Feishu/Lark shows error **20027** | A requested scope isn't enabled on the app. Enable it, or remove it from `*_SCOPES`, and publish. |
 | Error **20010** / **20009**, or "no permission to use the app" | The user is outside the app's availability range (可用范围), or the app isn't published or installed in their organization. |
 | Users must reconnect every ~2 hours, and the log says `No refresh token issued` | Enable `offline_access` and **Refresh user_access_token** on the app, then publish a new version. Users then reconnect once. |
 | A command fails with **99991679** / `permission_violations` | The user's sign-in lacks the scope this API needs. Enable the scope on the app, publish, and have the user disconnect and reconnect so they approve it. |
-| `lark_read` says a command is not read-only | Working as intended: that command changes data. The model should use `lark_run`. |
+| The log says `Scopes not enabled on the app` | The commands that need those scopes won't work. Enable them on the app (see [step 1](#1-create-the-feishu--lark-app)), publish, and have users reconnect. |
+| `"…" isn't available here` | That command isn't on the list. See [changing the commands](#changing-the-commands). |
 | `[output truncated …]` | The command returned more than `MAX_OUTPUT_KB`. Ask for less, e.g. with `--jq`, paging or filters, or raise the limit. |
 | `[stopped after 120s]` | The command took too long. Narrow it or raise `COMMAND_TIMEOUT_SECONDS`, and the proxy timeout too. |
 | File upload fails through nginx with `413` | Raise `client_max_body_size`. |
@@ -522,9 +559,9 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 - **Custom apps work only within their own organization.** See the note in [step 1](#1-create-the-feishu--lark-app).
 - **One app per brand.** The server supports one Feishu app and one Lark app at a time.
-- **No long-running commands.** Commands are stopped at the timeout. `event` (live event subscriptions) is blocked.
-- **No `apps` commands.** Developing and deploying Miaoda apps runs git and npm, which this server doesn't allow. Use lark-cli on your own computer for that.
-- **Single process.** Sign-in state and the lark-cli risk cache live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
+- **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls, no deleting, and no sharing or admin settings.
+- **No long-running commands.** Commands are stopped at the timeout.
+- **Single process.** Sign-in state and the command queue live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
 
 ---
 
@@ -553,7 +590,8 @@ src/
   config.js     Reads settings from the environment
   oauth.js      Authorization server for connectors; hands sign-in to Feishu/Lark
   upstream.js   Feishu/Lark OAuth: code exchange, token refresh, user info, scope discovery
-  tools.js      The MCP tools (lark_read, lark_run), argument checks, risk lookup
+  commands.js   The commands on offer, whether each reads or writes, and the scopes they need
+  tools.js      The MCP tools (lark_read, lark_run, lark_help) and argument checks
   larkcli.js    Runs lark-cli in a private working directory; download links
   store.js      SQLite database, encryption, token helpers
   pages.js      The sign-in pages

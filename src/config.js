@@ -33,7 +33,7 @@ for (const [brand, ep] of Object.entries(BRAND_ENDPOINTS)) {
     open: env[`${prefix}_OPEN_URL`] || ep.open,
     appId,
     appSecret: required(`${prefix}_APP_SECRET`),
-    // Optional explicit scope list; otherwise every user scope enabled on the app is requested.
+    // Optional explicit scope list; otherwise the needed scopes that are enabled on the app are requested.
     scopes: list(env[`${prefix}_SCOPES`]),
   };
 }
