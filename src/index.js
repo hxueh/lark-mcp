@@ -76,6 +76,12 @@ app.get('/files/:token/:name', (req, res) => {
   res.download(file);
 });
 
+// Connector icon: Claude and browsers pick it up from serverInfo.icons or the favicon.
+const staticDir = new URL('./static/', import.meta.url).pathname;
+const iconOpts = { root: staticDir, maxAge: '7d' };
+app.get('/icon.svg', (_req, res) => res.sendFile('icon.svg', iconOpts));
+app.get(['/icon.png', '/favicon.ico', '/apple-touch-icon.png'], (_req, res) => res.type('png').sendFile('icon.png', iconOpts));
+
 app.get('/', (_req, res) => {
   res.type('text').send(`Lark / Feishu MCP server is running.\nConnector URL: ${mcpUrl.href}\nBrands: ${Object.keys(config.brands).join(', ')}\n`);
 });

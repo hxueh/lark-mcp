@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const layout = (body) => `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Lark / Feishu connector</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon.png" type="image/png">
 <style>
   body{font:16px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f7;color:#1f2329;margin:0;display:grid;place-items:center;min-height:100vh}
   main{background:#fff;border-radius:12px;box-shadow:0 2px 12px #0001;padding:32px;max-width:420px;width:calc(100% - 64px)}

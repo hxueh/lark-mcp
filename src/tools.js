@@ -86,7 +86,16 @@ export function buildServer(userId) {
   const brandLabel = config.brands[user.brand]?.label || user.brand;
 
   const server = new McpServer(
-    { name: 'lark', version: '1.0.0' },
+    {
+      name: 'lark',
+      title: `${brandLabel}`,
+      version: '1.0.0',
+      // Shown by clients that support MCP server icons.
+      icons: [
+        { src: `${config.publicUrl}/icon.png`, mimeType: 'image/png', sizes: ['256x256'] },
+        { src: `${config.publicUrl}/icon.svg`, mimeType: 'image/svg+xml', sizes: ['any'] },
+      ],
+    },
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
 Use lark_read to look things up, lark_run to create, change or send,${DELETE.length ? ' lark_delete to delete,' : ''} and lark_help to see a command's flags.
