@@ -87,7 +87,7 @@ The server offers a fixed list of 85 commands, chosen for everyday work. Most ar
 
 Whiteboards: `whiteboard +export` and `+update` work on an existing whiteboard. To add a new whiteboard to a document, the model uses `docs +create` or `docs +update` with a `<whiteboard type="mermaid">…</whiteboard>` block (Mermaid, PlantUML or SVG).
 
-| Area | Look up (`lark_read`) | Create, change or send (`lark_run`) | Delete (`lark_delete`) |
+| Area (tools) | Look up (`<area>_read`) | Create, change or send (`<area>_write`) | Delete (also `<area>_write`) |
 |---|---|---|---|
 | Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` | `+create` `+update` `+rsvp` | `+delete` |
 | Messages | `+chat-search` `+chat-list` `+chat-messages-list` `+threads-messages-list` `+messages-search` `+messages-mget` `+messages-resources-download` | `+messages-send` `+messages-reply` | `messages delete` |
@@ -108,14 +108,15 @@ The full list, with a one-line description of each command, is in [`src/commands
 
 ### The tools
 
-The model gets four tools. Each command list appears in the tool's description, and the `command` field only accepts commands from that list.
+The tools follow lark-cli's own layout: one pair per lark-cli domain (`calendar`, `im`, `docs`, `drive`, `whiteboard`, `wiki`, `sheets`, `base`, `task`, `mail`, `contact`, `minutes`, `vc`, `note`), split by lark-cli's risk level. That makes 25 tools, so you can allow or block each area separately in Claude or ChatGPT: for example, let `calendar_write` through but still be asked before every `mail_write`. Each tool's description lists its commands, and its `command` field only accepts those, written without the domain (`+agenda`, not `calendar +agenda`).
 
 | Tool | What it does |
 |---|---|
-| `lark_read` | Looks things up: the read commands above. It can't change anything, so you can set it to *always allow* in Claude or ChatGPT. |
-| `lark_run` | Creates, changes or sends: the write commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. |
-| `lark_delete` | Deletes: the delete commands above. It is separate so that you can let `lark_run` through and still be asked before every delete. lark-cli refuses these commands without `--yes`; this tool adds it, so the client's approval prompt is the confirmation. Don't set it to *always allow* unless you want the model to delete without asking. |
+| `<area>_read`, e.g. `calendar_read`, `mail_read` | Looks things up in that area: the read commands above. It can't change anything, so you can set it to *always allow*. |
+| `<area>_write`, e.g. `calendar_write`, `mail_write` | Creates, changes, sends or deletes in that area: the write and delete commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. lark-cli refuses its delete (high-risk-write) commands without `--yes`; this tool adds it for those, so the client's approval prompt is the confirmation. Don't set it to *always allow* unless you want the model to change and delete things in that area without asking. |
 | `lark_help` | Shows any listed command's flags and examples. It runs nothing against Feishu/Lark. |
+
+`contact`, `minutes`, `vc` and `note` only have read commands, so they only have a `_read` tool.
 
 Mail is safe by default: `mail +send`, `+reply` and `+reply-all` save a **draft** unless the model adds `--confirm-send`. The model is told to do that only after the user confirms. Before deleting, it is told to look the item up and name it to the user, and wait for a yes.
 
@@ -123,31 +124,33 @@ What "delete" means differs by area. Drive files and folders go to the trash, wh
 
 ### Input
 
+For example, `im_write` with:
+
 ```json
 {
-  "command": "im +messages-send",
+  "command": "+messages-send",
   "flags": ["--chat-id", "oc_xxx", "--text", "Hello team"],
   "files": [{ "name": "report.md", "text": "# Weekly report\n…" }]
 }
 ```
 
-- **`command`**: one of the listed commands.
+- **`command`**: one of the tool's commands, without the domain.
 - **`flags`**: the command's flags, one item per argument. They go straight to lark-cli with no shell, so no quoting or escaping is needed.
-- **`files`** (`lark_run` only, optional): files placed in the working directory before the command runs. Use `text` for text and `base64` for binary. Flags refer to them by name, e.g. `--file report.md` or `--content @msg.json`.
+- **`files`** (`<area>_write` tools only, optional): files placed in the working directory before the command runs. Use `text` for text and `base64` for binary. Flags refer to them by name, e.g. `--file report.md` or `--content @msg.json`.
 - **Files the command writes** come back as download links on your domain, e.g. from `drive +download`, `drive +export` or `note +transcript`. The links expire after 60 minutes by default.
 
 ### Examples
 
 | The user asks | The model calls |
 |---|---|
-| "What's on my calendar today?" | `lark_read` `calendar +agenda` |
-| "Find the Q3 planning doc" | `lark_read` `docs +search` `["--query", "Q3 planning"]` |
-| "Summarize this doc: https://…/docx/…" | `lark_read` `docs +fetch` `["--url", "https://…"]` |
-| "What did we decide in yesterday's design review?" | `lark_read` `vc +search`, then `minutes +detail` |
-| "Send 'Deploy done' to the release group" | `lark_read` `im +chat-search` to find the chat, then `lark_run` `im +messages-send` `["--chat-id", "oc_…", "--text", "Deploy done"]` |
-| "Draft a reply to Alice's email" | `lark_run` `mail +reply` (saved as a draft) |
-| "Show me the architecture diagram in this doc" | `lark_read` `docs +fetch` to find the whiteboard token, then `whiteboard +export` `["--whiteboard-token", "…", "--output-type", "preview", "--output", "board.png"]` |
-| "Cancel tomorrow's 1:1 with Bob" | `lark_read` `calendar +agenda` to find it; the model names the event, the user says yes; then `lark_delete` `calendar +delete` `["--event-id", "…"]` |
+| "What's on my calendar today?" | `calendar_read` `+agenda` |
+| "Find the Q3 planning doc" | `docs_read` `+search` `["--query", "Q3 planning"]` |
+| "Summarize this doc: https://…/docx/…" | `docs_read` `+fetch` `["--url", "https://…"]` |
+| "What did we decide in yesterday's design review?" | `vc_read` `+search`, then `minutes_read` `+detail` |
+| "Send 'Deploy done' to the release group" | `im_read` `+chat-search` to find the chat, then `im_write` `+messages-send` `["--chat-id", "oc_…", "--text", "Deploy done"]` |
+| "Draft a reply to Alice's email" | `mail_write` `+reply` (saved as a draft) |
+| "Show me the architecture diagram in this doc" | `docs_read` `+fetch` to find the whiteboard token, then `whiteboard_read` `+export` `["--whiteboard-token", "…", "--output-type", "preview", "--output", "board.png"]` |
+| "Cancel tomorrow's 1:1 with Bob" | `calendar_read` `+agenda` to find it; the model names the event, the user says yes; then `calendar_write` `+delete` `["--event-id", "…"]` |
 
 ### What else is refused
 
@@ -163,7 +166,7 @@ The list lives in [`src/commands.js`](src/commands.js). Each line looks like thi
 ['calendar +agenda', 'read', "your agenda (today by default)", ["calendar:calendar.event:read"]],
 ```
 
-The four parts are the command, its access level, a short description for the model, and the scopes it needs. The access level is `'read'` (only reads), `'write'` (changes things) or `'delete'` (what lark-cli calls `high-risk-write`; these go in `lark_delete`). lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, or run `lark-cli schema task.tasks.delete` (for example) for an API command, and copy them from there. `lark-cli <command> --help` also prints the risk. Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
+The four parts are the command, its access level, a short description for the model, and the scopes it needs. The access level is `'read'` (only reads), `'write'` (changes things) or `'delete'` (what lark-cli calls `high-risk-write`; these go in the area's `_write` tool, which adds `--yes`). The first word of the command picks the area, and so the tool; a new area gets its own tools (give it a name in `DOMAIN_LABELS`). lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, or run `lark-cli schema task.tasks.delete` (for example) for an API command, and copy them from there. `lark-cli <command> --help` also prints the risk. Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
 
 ---
 
@@ -366,7 +369,7 @@ The connector URL is **`https://mcp.example.com/mcp`**. The exact menu names cha
 1. Go to *Settings → Connectors → Add custom connector*. On Team/Enterprise plans an owner may need to add it first, in the organization's settings.
 2. Enter a name and the connector URL. Leave the advanced OAuth fields empty; they are configured automatically.
 3. Click **Connect**. You'll see this server's page: choose **Feishu** or **Lark**, sign in, and approve.
-4. Optionally, in the connector's tool settings, set `lark_read` to *Always allow*. Leave `lark_delete` set to ask: its approval prompt is the only confirmation a delete gets.
+4. Optionally, in the connector's tool settings, set the `_read` tools to *Always allow*, and choose for each area's `_write` tool whether to be asked. Areas with delete commands (calendar, im, drive, wiki, sheets, base, task, mail) use their `_write` approval prompt as the only confirmation a delete gets.
 
 **ChatGPT**
 1. Go to *Settings → Apps & Connectors → Advanced settings* and turn on **Developer mode**.
@@ -515,7 +518,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
-- Deleting is possible, but only through `lark_delete`, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the `'delete'` lines from `src/commands.js` and restart.
+- Deleting is possible, but only through the `<area>_write` tools, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the `'delete'` lines from `src/commands.js` and restart.
 - Bot identity is off unless `ALLOW_BOT=true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
@@ -602,7 +605,7 @@ src/
   oauth.js      Authorization server for connectors; hands sign-in to Feishu/Lark
   upstream.js   Feishu/Lark OAuth: code exchange, token refresh, user info, scope discovery
   commands.js   The commands on offer, whether each reads, writes or deletes, and the scopes they need
-  tools.js      The MCP tools (lark_read, lark_run, lark_delete, lark_help) and argument checks
+  tools.js      The MCP tools (<area>_read, <area>_write, lark_help) and argument checks
   larkcli.js    Runs lark-cli in a private working directory; download links
   store.js      SQLite database, encryption, token helpers
   pages.js      The sign-in pages

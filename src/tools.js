@@ -2,15 +2,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { config } from './config.js';
-import { COMMANDS, commandList } from './commands.js';
+import { COMMANDS, DOMAIN_LABELS, toolGroups } from './commands.js';
 import { checkSharedPaths, runLarkCli } from './larkcli.js';
 import { getUser, getUserAccessToken } from './upstream.js';
 
-const namesFor = (access) => [...COMMANDS].filter(([, c]) => !access || c.access === access).map(([name]) => name);
-const READ = namesFor('read');
-const WRITE = namesFor('write');
-const DELETE = namesFor('delete');
-const ALL = [...READ, ...WRITE, ...DELETE];
+const GROUPS = toolGroups();
+const ALL = [...COMMANDS.keys()];
+const HAS_DELETE = [...COMMANDS.values()].some((c) => c.access === 'delete');
 
 function flagValue(flags, name) {
   for (let i = 0; i < flags.length; i++) {
@@ -33,7 +31,7 @@ function buildArgs(command, flags, allowed) {
   return { args: [...command.split(' '), ...flags], bot: as === 'bot' };
 }
 
-// lark-cli refuses high-risk commands without --yes. lark_delete is that confirmation (the client asks
+// lark-cli refuses high-risk commands without --yes. The _write tool's approval is that confirmation (the client asks
 // the user to approve the call), so it replaces any --yes the model passed with a plain one.
 function withYes(flags) {
   return [...flags.filter((f) => f !== '--yes' && !f.startsWith('--yes=')), '--yes'];
@@ -98,8 +96,8 @@ export function buildServer(userId) {
     },
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
-Use lark_read to look things up, lark_run to create, change or send,${DELETE.length ? ' lark_delete to delete,' : ''} and lark_help to see a command's flags.
-Before sending a message or email, or changing someone else's data, confirm with the user.${DELETE.length ? `
+Each area (calendar, im, docs, mail…) has its own tools: <area>_read to look things up, and <area>_write to create, change, send${HAS_DELETE ? ' or delete' : ''}. Use lark_help to see a command's flags.
+Before sending a message or email, or changing someone else's data, confirm with the user.${HAS_DELETE ? `
 Before deleting, look the item up, tell the user exactly what will be deleted, and wait for them to say yes.` : ''}
 Use --jq to keep output small.
 Files that commands write come back as download links.`,
@@ -127,45 +125,41 @@ Files that commands write come back as download links.`,
     }
   }
 
-  server.registerTool('lark_read', {
-    title: `Look things up in ${brandLabel}`,
-    description: `Read from ${brandLabel} as the signed-in user. Changes nothing. Commands:\n${commandList('read')}`,
-    inputSchema: {
-      command: z.enum(READ).describe('Which command to run.'),
-      flags: z.array(z.string()).default([]).describe(FLAGS_DESC),
-    },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, ({ command, flags }) => run(command, flags, [], READ));
+  // One tool per lark-cli domain and kind (calendar_read, calendar_write, …), so that each can be
+  // allowed or asked about on its own in Claude or ChatGPT. A domain's delete commands are in its _write tool.
+  for (const { domain, kind, commands } of GROUPS) {
+    const label = DOMAIN_LABELS[domain] || domain;
+    const subs = commands.map((c) => c.sub);
+    const full = commands.map((c) => c.name);
+    const deletes = new Set(commands.filter((c) => c.access === 'delete').map((c) => c.sub));
+    const list = commands.map((c) => `  ${c.sub} — ${c.summary}${deletes.has(c.sub) ? ' [deletes]' : ''}`).join('\n');
+    const command = z.enum(subs).describe(`Which ${domain} command to run (without "${domain}").`);
+    const flags = z.array(z.string()).default([]).describe(FLAGS_DESC);
 
-  server.registerTool('lark_run', {
-    title: `Create, change or send in ${brandLabel}`,
-    description: `Create, change or send things in ${brandLabel} as the signed-in user. ` +
-      `Confirm with the user before sending messages or emails, or changing shared data. Commands:\n${commandList('write')}`,
-    inputSchema: {
-      command: z.enum(WRITE).describe('Which command to run.'),
-      flags: z.array(z.string()).default([]).describe(FLAGS_DESC),
-      files: fileInput,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-  }, ({ command, flags, files }) => run(command, flags, files, WRITE));
+    if (kind === 'read') server.registerTool(`${domain}_read`, {
+      title: `${label}: look things up`,
+      description: `Look things up in ${label} (${brandLabel}) as the signed-in user. Changes nothing. Commands:\n${list}`,
+      inputSchema: { command, flags },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, ({ command, flags }) => run(`${domain} ${command}`, flags, [], full));
 
-  // Offered only if commands.js has delete commands (remove them to turn deleting off).
-  if (DELETE.length) server.registerTool('lark_delete', {
-    title: `Delete in ${brandLabel}`,
-    description: `Delete things in ${brandLabel} as the signed-in user. Some deletions can't be undone. ` +
-      'Only call this after the user has confirmed exactly what to delete: look it up first and name it to them. ' +
-      `Don't pass --yes; this tool confirms to lark-cli for you. Commands:\n${commandList('delete')}`,
-    inputSchema: {
-      command: z.enum(DELETE).describe('Which command to run.'),
-      flags: z.array(z.string()).default([]).describe(FLAGS_DESC),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-  }, ({ command, flags }) => run(command, withYes(flags), [], DELETE));
+    else server.registerTool(`${domain}_write`, {
+      title: `${label}: create, change, send${deletes.size ? ' or delete' : ''}`,
+      description: `Create, change, send${deletes.size ? ' or delete' : ''} things in ${label} (${brandLabel}) as the signed-in user. ` +
+        'Confirm with the user before sending messages or emails, or changing shared data.' +
+        (deletes.size ? ' Commands marked [deletes] remove things, some for good: only run them after the user has ' +
+          'confirmed exactly what to delete (look it up first and name it to them). Don\'t pass --yes; this tool adds it.' : '') +
+        ` Commands:\n${list}`,
+      inputSchema: { command, flags, files: fileInput },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    }, ({ command, flags, files }) =>
+      run(`${domain} ${command}`, deletes.has(command) ? withYes(flags) : flags, files, full));
+  }
 
   server.registerTool('lark_help', {
     title: 'Show a command\'s flags',
-    description: 'Show how to use one of the commands available in lark_read, lark_run or lark_delete: its flags and examples.',
-    inputSchema: { command: z.enum(ALL).describe('The command to explain.') },
+    description: 'Show how to use one of the commands offered by the other tools: its flags and examples.',
+    inputSchema: { command: z.enum(ALL).describe('The command to explain, with its domain, e.g. "calendar +agenda".') },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, ({ command }) => run(command, ['--help'], [], ALL));
 
