@@ -5,7 +5,7 @@ import express from 'express';
 import { InvalidClientMetadataError, InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { config } from './config.js';
 import { db, deleteGrant, findGrant, issueGrant, now, randomToken, sha256 } from './store.js';
-import { UpstreamError, authorizeUrl, exchangeCode, fetchUserInfo, getUser, getUserAccessToken, loginScopes, saveUser } from './upstream.js';
+import { UpstreamError, authorizeUrl, exchangeCode, fetchUserInfo, getUser, getUserAccessToken, isAllowed, loginScopes, saveUser, userIds } from './upstream.js';
 import { consentPage, messagePage } from './pages.js';
 
 const CALLBACK_PATH = '/oauth/callback';
@@ -168,6 +168,11 @@ export function loginRoutes() {
     try {
       const tokens = await exchangeCode(row.brand, String(req.query.code), callbackUrl(), row.upstream_verifier);
       const info = await fetchUserInfo(row.brand, tokens.access_token);
+      if (!isAllowed(userIds(info))) {
+        console.warn(`[login] refused ${row.brand}:${info.open_id} (${info.name || ''}): not in allowed_users. Their ids: ${userIds(info).join(' ')}`);
+        return res.status(403).type('html').send(messagePage(
+          `This account isn't allowed to use this server. Ask the administrator to add your ID to allowed_users: ${info.email || info.enterprise_email || info.open_id}`));
+      }
       const userId = saveUser(row.brand, info, tokens);
       if (!tokens.refresh_token) {
         console.warn(`[${row.brand}] No refresh token issued for ${userId}. Enable "Refresh user_access_token" in the app's security settings and publish a version; until then users must reconnect every ~2 hours.`);

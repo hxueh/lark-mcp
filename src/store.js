@@ -26,6 +26,10 @@ db.exec(`
     hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL, user_id TEXT NOT NULL,
     data TEXT, expires_at INTEGER NOT NULL);
 `);
+// Added later: the user's other ids and emails (JSON list), checked against allowed_users.
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'ids')) {
+  db.exec('ALTER TABLE users ADD COLUMN ids TEXT');
+}
 
 export const now = () => Math.floor(Date.now() / 1000);
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');

@@ -72,6 +72,9 @@ export const config = {
     'https://platform.openai.com/apps-manage/oauth',
     'localhost', '127.0.0.1', '[::1]',
   ].join(' ')),
+  // Who may sign in: open_id, union_id, user_id or email of each person (any brand). Empty: anyone
+  // who can sign in to the apps. Compared without regard to case.
+  allowedUsers: list(env.ALLOWED_USERS).map((v) => v.toLowerCase()),
   // Let users act as the app's bot (--as bot). Off by default: every connected user could use it.
   allowBot: bool(env.ALLOW_BOT),
   maxConcurrent: Number(env.MAX_CONCURRENT || 8),      // lark-cli processes at once, server-wide
