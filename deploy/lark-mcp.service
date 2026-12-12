@@ -11,18 +11,42 @@ WorkingDirectory=/opt/lark-mcp
 Environment=DATA_DIR=/var/lib/lark-mcp
 StateDirectory=lark-mcp
 StateDirectoryMode=0700
-ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning --env-file=/opt/lark-mcp/.env src/index.js
+# systemd reads .env as root and passes the settings in, so .env can be readable by root only.
+EnvironmentFile=/opt/lark-mcp/.env
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning src/index.js
 Restart=on-failure
 RestartSec=3
 
-# Hardening. PrivateTmp matters: lark-cli may read files in /tmp, so give the service its own.
-PrivateTmp=yes
+# lark-cli lets commands use files in /tmp, which every call shares. Give the service an
+# empty, read-only /tmp so nothing can be left there for another user to read.
+TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro
+
+# Block requests to private networks and cloud metadata services (169.254.169.254), so
+# commands that fetch a URL can't be pointed at things only this server can reach.
+# Loopback stays allowed: Caddy connects to this service over it.
+# If your server's DNS resolver is on one of these networks and the log shows DNS errors,
+# use systemd-resolved (Ubuntu's default) or remove the resolver's range from this line.
+IPAddressDeny=link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# General hardening.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+PrivateDevices=yes
 ProtectKernelTunables=yes
+ProtectKernelModules=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
 RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+UMask=0077
+
+# Resource limits, so a flood of commands can't take the whole machine down.
+TasksMax=256
+MemoryMax=2G
 
 [Install]
 WantedBy=multi-user.target

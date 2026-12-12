@@ -57,14 +57,26 @@ export const config = {
   encryptionKey: createHash('sha256').update(secret).digest(),
   brands,
   larkCli: env.LARK_CLI_PATH || path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli'),
-  // Redirect hosts that connectors may register. Stops someone registering their own
-  // client and phishing a user's Feishu/Lark login. "*" allows any host.
-  allowedRedirectHosts: list(env.ALLOWED_REDIRECT_HOSTS || 'claude.ai claude.com chatgpt.com platform.openai.com localhost 127.0.0.1'),
+  // Redirect URIs that connectors may register: full URIs (exact match) or hosts (exact match,
+  // any path/port; meant for localhost). Stops someone registering their own client to phish a
+  // user's Feishu/Lark sign-in. "*" allows anything.
+  allowedRedirects: list(env.ALLOWED_REDIRECTS || env.ALLOWED_REDIRECT_HOSTS || [
+    'https://claude.ai/api/mcp/auth_callback',
+    'https://claude.com/api/mcp/auth_callback',
+    'https://chatgpt.com/connector_platform_oauth_redirect',
+    'https://platform.openai.com/apps-manage/oauth',
+    'localhost', '127.0.0.1', '[::1]',
+  ].join(' ')),
   // Let users act as the app's bot (--as bot). Off by default: every connected user could use it.
   allowBot: bool(env.ALLOW_BOT),
+  maxConcurrent: Number(env.MAX_CONCURRENT || 8),      // lark-cli processes at once, server-wide
+  maxPerUser: Number(env.MAX_CONCURRENT_PER_USER || 3),  // commands at once for one person
   commandTimeoutMs: Number(env.COMMAND_TIMEOUT_SECONDS || 120) * 1000,
   maxOutputBytes: Number(env.MAX_OUTPUT_KB || 200) * 1024,
-  maxUploadBytes: Number(env.MAX_UPLOAD_MB || 20) * 1024 * 1024,
+  maxUploadBytes: Number(env.MAX_UPLOAD_MB || 10) * 1024 * 1024,
+  // Disk limits: files one command may write, and all download links held at once.
+  maxCallBytes: Number(env.MAX_COMMAND_FILES_MB || 500) * 1024 * 1024,
+  downloadsMaxBytes: Number(env.MAX_DOWNLOADS_MB || 2000) * 1024 * 1024,
   downloadTtlMs: Number(env.DOWNLOAD_TTL_MINUTES || 60) * 60 * 1000,
   accessTokenTtlSec: 3600,
   refreshTokenTtlSec: 90 * 24 * 3600,

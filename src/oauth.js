@@ -4,21 +4,41 @@ import { createHash } from 'node:crypto';
 import express from 'express';
 import { InvalidClientMetadataError, InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { config } from './config.js';
-import { db, deleteGrant, findGrant, issueGrant, now, randomToken } from './store.js';
+import { db, deleteGrant, findGrant, issueGrant, now, randomToken, sha256 } from './store.js';
 import { UpstreamError, authorizeUrl, exchangeCode, fetchUserInfo, getUser, getUserAccessToken, loginScopes, saveUser } from './upstream.js';
 import { consentPage, messagePage } from './pages.js';
 
 const CALLBACK_PATH = '/oauth/callback';
 export const callbackUrl = () => `${config.publicUrl}${CALLBACK_PATH}`;
 
-function redirectHostAllowed(uri) {
-  if (config.allowedRedirectHosts.includes('*')) return true;
+// A redirect URI is allowed if it exactly matches an allowed URI, or its host is an allowed
+// host (exact match, no subdomains; meant for localhost, where clients pick their own port).
+function redirectUriAllowed(uri) {
+  const allowed = config.allowedRedirects;
+  if (allowed.includes('*')) return true;
+  if (allowed.includes(uri)) return true;
   try {
     const { hostname, protocol } = new URL(uri);
-    const local = hostname === 'localhost' || hostname === '127.0.0.1';
+    const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
     if (protocol !== 'https:' && !local) return false;
-    return config.allowedRedirectHosts.some((h) => hostname === h || hostname.endsWith(`.${h}`));
+    return allowed.some((h) => !h.includes('/') && hostname === h);
   } catch { return false; }
+}
+
+// Sign-in is tied to the browser that saw the consent page, by a cookie, so a sign-in link
+// can't be sent to someone else to complete.
+const secureCookie = config.publicUrl.startsWith('https://');
+const cookieName = (pendingId) => `lm_signin_${pendingId.slice(0, 16)}`;
+function cookieValue(req, name) {
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return v.join('=');
+  }
+  return null;
+}
+function sameBrowser(req, row, params) {
+  const value = cookieValue(req, cookieName(row.id));
+  return Boolean(value && params.browserHash && sha256(value) === params.browserHash);
 }
 
 const clientsStore = {
@@ -27,9 +47,9 @@ const clientsStore = {
     return row ? JSON.parse(row.data) : undefined;
   },
   registerClient(client) {
-    const bad = (client.redirect_uris || []).filter((u) => !redirectHostAllowed(String(u)));
+    const bad = (client.redirect_uris || []).filter((u) => !redirectUriAllowed(String(u)));
     if (bad.length) {
-      throw new InvalidClientMetadataError(`Redirect URI not allowed on this server: ${bad.join(', ')} (see ALLOWED_REDIRECT_HOSTS)`);
+      throw new InvalidClientMetadataError(`Redirect URI not allowed on this server: ${bad.join(', ')} (see ALLOWED_REDIRECTS)`);
     }
     const full = { ...client, client_id: randomToken(16), client_id_issued_at: now() };
     db.prepare('INSERT INTO clients (client_id, data, created_at) VALUES (?, ?, ?)').run(full.client_id, JSON.stringify(full), now());
@@ -52,8 +72,10 @@ export const provider = {
   // Step 1: the connector sends the user here. Show who is asking and let them pick Feishu or Lark.
   async authorize(client, params, res) {
     const id = randomToken();
+    const browser = randomToken();
     db.prepare('INSERT INTO pending (id, client_id, params, created_at) VALUES (?, ?, ?, ?)')
-      .run(id, client.client_id, JSON.stringify({ ...params, resource: params.resource?.href }), now());
+      .run(id, client.client_id, JSON.stringify({ ...params, resource: params.resource?.href, browserHash: sha256(browser) }), now());
+    res.cookie(cookieName(id), browser, { httpOnly: true, sameSite: 'lax', secure: secureCookie, path: '/oauth', maxAge: 900_000 });
     res.type('html').send(consentPage({ id, client, redirectUri: params.redirectUri }));
   },
 
@@ -74,9 +96,9 @@ export const provider = {
   async exchangeRefreshToken(client, refreshToken) {
     const grant = findGrant('refresh', refreshToken);
     if (!grant || grant.client_id !== client.client_id) throw new InvalidGrantError('Invalid refresh token');
+    deleteGrant(refreshToken); // rotate: single use, removed before anything else can reuse it
     // Make sure the Feishu/Lark side is still alive, so the connector re-runs sign-in if not.
     try { await getUserAccessToken(grant.user_id); } catch (e) { throw new InvalidGrantError(e.message); }
-    deleteGrant(refreshToken); // rotate
     return issueTokens(client.client_id, grant.user_id);
   },
 
@@ -105,7 +127,10 @@ export function loginRoutes() {
     const { id, brand } = req.query;
     const row = db.prepare('SELECT * FROM pending WHERE id = ?').get(String(id || ''));
     if (!row || row.created_at < now() - 900) return res.status(400).type('html').send(messagePage('This sign-in link has expired. Start again from your app.'));
-    if (!config.brands[brand]) return res.status(400).type('html').send(messagePage('Unknown option.'));
+    if (typeof brand !== 'string' || !Object.hasOwn(config.brands, brand)) return res.status(400).type('html').send(messagePage('Unknown option.'));
+    if (!sameBrowser(req, row, JSON.parse(row.params))) {
+      return res.status(403).type('html').send(messagePage('Finish signing in in the same browser where you started. Start again from your app.'));
+    }
     try {
       const verifier = randomToken(48);
       db.prepare('UPDATE pending SET brand = ?, upstream_verifier = ? WHERE id = ?').run(brand, verifier, row.id);
@@ -127,8 +152,12 @@ export function loginRoutes() {
     if (!row || !row.brand || row.created_at < now() - 900) {
       return res.status(400).type('html').send(messagePage('This sign-in has expired. Start again from your app.'));
     }
-    db.prepare('DELETE FROM pending WHERE id = ?').run(row.id);
     const params = JSON.parse(row.params);
+    if (!sameBrowser(req, row, params)) {
+      return res.status(403).type('html').send(messagePage('Finish signing in in the same browser where you started. Start again from your app.'));
+    }
+    db.prepare('DELETE FROM pending WHERE id = ?').run(row.id);
+    res.clearCookie(cookieName(row.id), { path: '/oauth' });
     const back = new URL(params.redirectUri);
     if (params.state) back.searchParams.set('state', params.state);
 

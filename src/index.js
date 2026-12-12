@@ -13,19 +13,47 @@ const mcpUrl = new URL(`${config.publicUrl}/mcp`);
 const app = express();
 app.set('trust proxy', 1); // behind Caddy/nginx
 app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'Referrer-Policy': 'no-referrer',
+  });
+  next();
+});
 
 app.use(mcpAuthRouter({
   provider,
   issuerUrl: new URL(config.publicUrl),
   resourceServerUrl: mcpUrl,
   resourceName: 'Lark / Feishu (lark-cli)',
+  // Registered connectors keep working as long as their sign-in does.
+  clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
 }));
 app.use(loginRoutes());
 
 const auth = requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl) });
 
+// Limit how many requests one person can have open at once, before their body is read, so
+// large requests can't pile up in memory.
+const openRequests = new Map();
+function perUserLimit(req, res, next) {
+  const user = req.auth.extra.userId;
+  const n = openRequests.get(user) || 0;
+  if (n >= config.maxPerUser + 2) {
+    return res.status(429).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many requests at once' }, id: null });
+  }
+  openRequests.set(user, n + 1);
+  res.on('close', () => {
+    const left = openRequests.get(user) - 1;
+    if (left > 0) openRequests.set(user, left); else openRequests.delete(user);
+  });
+  next();
+}
+
 // Stateless MCP: every request gets its own server bound to the signed-in user.
-app.post('/mcp', auth, express.json({ limit: `${Math.ceil(config.maxUploadBytes * 1.4 / 1048576) + 1}mb` }), async (req, res) => {
+app.post('/mcp', auth, perUserLimit, express.json({ limit: `${Math.ceil(config.maxUploadBytes * 1.4 / 1048576) + 1}mb` }), async (req, res) => {
   const server = buildServer(req.auth.extra.userId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => { transport.close(); server.close(); });

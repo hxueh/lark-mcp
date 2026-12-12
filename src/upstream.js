@@ -62,7 +62,8 @@ export function saveUser(brand, info, tokens) {
 function tokenColumns(t) {
   return [
     encrypt(t.access_token), now() + (t.expires_in || 7200),
-    encrypt(t.refresh_token || null), t.refresh_token ? now() + (t.refresh_token_expires_in || 0) : null,
+    // No stated lifetime: treat as unknown and let Feishu/Lark decide when the refresh is tried.
+    encrypt(t.refresh_token || null), t.refresh_token && t.refresh_token_expires_in ? now() + t.refresh_token_expires_in : null,
     t.scope || null,
   ];
 }

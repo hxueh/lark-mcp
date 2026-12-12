@@ -2,11 +2,18 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { config } from './config.js';
-import { runLarkCli } from './larkcli.js';
+import { checkSharedPaths, runLarkCli } from './larkcli.js';
 import { getUser, getUserAccessToken } from './upstream.js';
 
-// lark-cli commands that manage the CLI's own setup and make no sense on a server.
-const BLOCKED = new Set(['auth', 'config', 'profile', 'update', 'completion', 'doctor']);
+// lark-cli commands that can't run on this server:
+const BLOCKED = new Map([
+  // they manage the CLI's own setup, which the server does
+  ...['auth', 'config', 'profile', 'update', 'completion', 'doctor'].map((c) => [c, 'is managed by this server. You are already signed in.']),
+  // it clones git repositories and runs npm/npx on the server: a user could run their own code here
+  ['apps', 'is disabled on this server because it runs git and npm on the server.'],
+  // it starts a background process that keeps running after the command ends
+  ['event', 'is disabled on this server because it starts long-running background processes.'],
+]);
 
 const commandPath = (args) => {
   const p = [];
@@ -25,11 +32,19 @@ function flagValue(args, name) {
 function checkArgs(args) {
   if (args[0] === 'lark-cli') args = args.slice(1);
   if (args.length === 0) throw new Error('Give the lark-cli arguments, e.g. ["calendar", "+agenda"]');
-  if (BLOCKED.has(args[0])) throw new Error(`"${args[0]}" is managed by this server and can't be run here. You are already signed in.`);
+  // The command must come first, so flags placed before it can't hide it from the check below.
+  if (args[0].startsWith('-') && !(args.length === 1 && ['--help', '-h', '--version'].includes(args[0]))) {
+    throw new Error('Put the command first and its flags after it, e.g. ["calendar", "+agenda", "--dry-run"].');
+  }
+  if (BLOCKED.has(args[0])) throw new Error(`"${args[0]}" ${BLOCKED.get(args[0])}`);
+  checkSharedPaths(args);
   const as = flagValue(args, '--as');
   if (as && as !== 'user' && !config.allowBot) throw new Error('This server only allows acting as the signed-in user (--as user).');
   return { args, bot: as === 'bot' };
 }
+
+// Commands currently running per user (across all their requests).
+const inFlight = new Map();
 
 // Risk level ("read" | "write" | "high-risk-write") of a command, from its --help. Cached.
 const riskCache = new Map();
@@ -43,6 +58,7 @@ async function commandRisk(args, brand, userToken) {
   if (!riskCache.has(key)) {
     const r = await runLarkCli([...path, '--help'], { brand, userToken });
     const m = /^Risk:\s*(\S+)/m.exec(r.stdout);
+    if (riskCache.size > 5000) riskCache.clear(); // keys include free-form arguments; keep it bounded
     if (r.exitCode === 0) riskCache.set(key, m ? m[1] : 'unknown');
     else return 'unknown';
   }
@@ -73,6 +89,8 @@ function formatResult(r) {
     parts.push(`[files written — download links expire in ${Math.round(config.downloadTtlMs / 60000)} min]\n` +
       r.files.map((f) => `${f.name} (${f.size} bytes): ${f.url}`).join('\n'));
   }
+  if (r.filesRefused) parts.push(`[files not kept] ${r.filesRefused}`);
+  if (r.tooLarge) parts.push(`[stopped: the command wrote more than ${config.maxCallBytes / 1048576} MB of files]`);
   if (r.truncated) parts.push(`[output truncated at ${config.maxOutputBytes / 1024} KB — narrow the query, e.g. with --jq or paging flags]`);
   if (r.timedOut) parts.push(`[stopped after ${config.commandTimeoutMs / 1000}s]`);
   return {
@@ -100,6 +118,10 @@ Use --jq to keep output small. Files that commands write come back as download l
   );
 
   async function run(rawArgs, files, { readOnly }) {
+    if ((inFlight.get(userId) || 0) >= config.maxPerUser) {
+      return { content: [{ type: 'text', text: `You already have ${config.maxPerUser} commands running. Wait for them to finish.` }], isError: true };
+    }
+    inFlight.set(userId, (inFlight.get(userId) || 0) + 1);
     try {
       const { args, bot } = checkArgs(rawArgs);
       const userToken = await getUserAccessToken(userId);
@@ -116,6 +138,9 @@ Use --jq to keep output small. Files that commands write come back as download l
       return formatResult(r);
     } catch (e) {
       return { content: [{ type: 'text', text: e.message }], isError: true };
+    } finally {
+      const n = inFlight.get(userId) - 1;
+      if (n > 0) inFlight.set(userId, n); else inFlight.delete(userId);
     }
   }
 

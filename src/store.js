@@ -68,4 +68,6 @@ export function deleteGrant(value) {
 export function cleanupExpired() {
   db.prepare('DELETE FROM grants WHERE expires_at < ?').run(now());
   db.prepare('DELETE FROM pending WHERE created_at < ?').run(now() - 900);
+  // Connectors registered over a week ago that no one is signed in with.
+  db.prepare('DELETE FROM clients WHERE created_at < ? AND client_id NOT IN (SELECT client_id FROM grants)').run(now() - 7 * 86400);
 }

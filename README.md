@@ -125,7 +125,17 @@ The exact flags come from lark-cli. The model looks them up with `--help` and re
 
 ### Commands that are blocked
 
-These commands manage lark-cli's own setup, which the server handles, so they are refused: `auth`, `config`, `profile`, `update`, `doctor`, `completion`. Acting as the app's bot (`--as bot`) is also refused unless you set `ALLOW_BOT=true`.
+The server refuses these commands:
+
+- **`auth`, `config`, `profile`, `update`, `doctor`, `completion`**: these manage lark-cli's own setup, which the server handles.
+- **`apps`**: it clones git repositories and runs `npm`/`npx` on the server, so a user could use it to run their own code there.
+- **`event`**: it starts background processes that keep running after the command ends.
+
+The server also refuses:
+
+- **Flags placed before the command**, e.g. `["--profile", "x", "update"]`. The command must come first, so the check above can't be sidestepped.
+- **File paths outside the working directory** that point at places shared between users: `/tmp`, `/var/tmp`, `/dev/shm` and `~/…`. Plain file names work, e.g. `--file report.pdf`.
+- **Acting as the app's bot** (`--as bot`), unless you set `ALLOW_BOT=true`.
 
 ---
 
@@ -231,11 +241,11 @@ LARK_APP_ID=cli_yyyyyyyyyyyy
 LARK_APP_SECRET=yyyyyyyyyyyyyyyy
 ```
 
-Then lock the file down. It contains the app secrets.
+Then lock the file down. It contains the app secrets. systemd reads it as root when it starts the service, so the service account itself doesn't need to read it, and can't.
 
 ```bash
-sudo chown root:lark-mcp .env
-sudo chmod 640 .env
+sudo chown root:root .env
+sudo chmod 600 .env
 ```
 
 See the [configuration reference](#configuration-reference) for all settings.
@@ -258,6 +268,8 @@ OAuth redirect URL: https://mcp.example.com/oauth/callback  (add this in each ap
 ```
 
 The service listens only on `127.0.0.1`, so it is reachable only through the HTTPS proxy. Its data lives in `/var/lib/lark-mcp`. systemd creates that folder and makes it private to the service user.
+
+> **Use the provided unit file.** Several of the protections described under [security model](#security-model) come from it, not from the code: an empty read-only `/tmp`, no access to private networks or cloud metadata, a read-only system, and memory and process limits. Without it, users of the same server are less isolated from each other.
 
 ### 6. Set up HTTPS
 
@@ -343,11 +355,15 @@ You also need at least one app (one brand):
 | Setting | Default | Meaning |
 |---|---|---|
 | `FEISHU_SCOPES`, `LARK_SCOPES` | every enabled user scope | Space-separated scopes to request at sign-in. `offline_access` is always added. |
-| `ALLOWED_REDIRECT_HOSTS` | `claude.ai claude.com chatgpt.com platform.openai.com localhost 127.0.0.1` | Which apps may register as connectors, by their redirect host. Subdomains are included. `*` allows any. See [security](#security-model). |
+| `ALLOWED_REDIRECTS` | Claude's and ChatGPT's callback URLs, plus `localhost 127.0.0.1 [::1]` | Which apps may register as connectors. Space-separated. Full URLs must match exactly; a bare host (meant for localhost, where clients choose their own port) allows any path and port on exactly that host. `*` allows anything. See [security](#security-model). The old name `ALLOWED_REDIRECT_HOSTS` still works. |
 | `ALLOW_BOT` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
 | `COMMAND_TIMEOUT_SECONDS` | `120` | A command is stopped after this long. |
 | `MAX_OUTPUT_KB` | `200` | Output beyond this is cut off, and the model is told to narrow it, e.g. with `--jq` or paging. |
-| `MAX_UPLOAD_MB` | `20` | Total size of the `files` in one call. |
+| `MAX_UPLOAD_MB` | `10` | Total size of the `files` in one call. |
+| `MAX_COMMAND_FILES_MB` | `500` | Files one command may write. The command is stopped if it goes over. |
+| `MAX_DOWNLOADS_MB` | `2000` | Total size of all download links held at once. When full, new files aren't kept until old links expire. |
+| `MAX_CONCURRENT` | `8` | lark-cli commands running at once, server-wide. Others wait their turn. |
+| `MAX_CONCURRENT_PER_USER` | `3` | Commands one person can run at once. |
 | `DOWNLOAD_TTL_MINUTES` | `60` | How long download links work. |
 | `PORT`, `HOST` | `8787`, `127.0.0.1` | Where the server listens. Keep `HOST` on localhost behind a proxy. |
 | `DATA_DIR` | `./data` (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. |
@@ -435,25 +451,40 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 **Secrets at rest**
 - Feishu/Lark user tokens are encrypted with AES-256-GCM, using a key derived from `SECRET_KEY`.
 - Codes and tokens this server issues to connectors are stored only as SHA-256 hashes.
-- App secrets stay in `.env`, which only root and the service group can read.
+- App secrets stay in `.env`, which only root can read. systemd passes the settings to the service when it starts.
 
 **Isolation between users and from the server**
-- Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards.
+- Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards. Its own temporary files go into that call's private folder.
 - The process is started directly, with no shell, so arguments can't inject commands.
-- lark-cli only reads and writes local files inside its working directory, `/tmp` and `~/files`. The systemd unit gives the service a private `/tmp`, and nothing else lives there. So one user can't read another user's files, the database or `.env`.
-- The systemd unit also makes the filesystem read-only except for the data directory, hides home directories, and blocks privilege escalation.
+- lark-cli gets an empty `PATH`, so it can't start other programs such as `git`, `npm` or `npx`. The commands that would do so (`apps`, and `event`'s background process) are blocked as well.
+- lark-cli only lets commands use local files in its working directory, `/tmp` and `~/files`. The last two would be shared between users, so:
+  - the systemd unit gives the service an empty, read-only `/tmp`;
+  - the server makes sure `~/files` can't exist in the service account's home;
+  - the server refuses arguments that point at those places.
+  
+  As a result, one user can't read another user's files, the database or `.env`.
+- The systemd unit blocks connections to private networks and cloud metadata services. Commands that fetch a URL therefore can't reach anything only the server can see. lark-cli also has its own check for this.
+- The systemd unit also makes the system read-only except for the data directory, hides home directories, blocks privilege escalation, and caps memory and the number of processes.
 
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
 - Bot identity is off unless `ALLOW_BOT=true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
-- Connectors can register only with redirect URLs on allowed hosts (Claude, ChatGPT and localhost by default). This stops someone registering their own "connector" and tricking a user into sending them a sign-in.
+- Connectors can register only with exactly the allowed redirect URLs: Claude's, ChatGPT's and localhost by default. This stops someone registering their own "connector" and tricking a user into sending them a sign-in.
 - The sign-in page always shows which app is asking and where the user will be sent back to.
+- A sign-in is tied to the browser that opened the consent page, through a private cookie. A sign-in link sent to someone else can't be completed in their browser.
 - PKCE is used both between connector and server and between server and Feishu/Lark.
 - Unfinished sign-ins expire after 15 minutes. Codes expire after 5 minutes and work once.
 
-**Limits:** command timeout, output size, upload size, and the MCP SDK's built-in rate limits on the OAuth endpoints.
+**Limits**
+- command timeout, output size and upload size;
+- how much disk one command and all downloads may use;
+- how many commands run at once, server-wide and per person;
+- how many requests one person can have open;
+- the MCP SDK's built-in rate limits on the OAuth endpoints.
+
+**Pages and files** are sent with headers that stop them being shown inside other sites or treated as a different file type.
 
 **Download links** are unguessable (192-bit random) and expire. Anyone who has a link can download the file until then, so treat links like the file itself.
 
@@ -467,7 +498,12 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 | Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
 | `env: 'node': No such file or directory` in `journalctl` | Node isn't at a system path. Install it from NodeSource (see [step 2](#2-prepare-the-server)), not nvm. |
 | Claude/ChatGPT says it can't connect | Open `https://mcp.example.com/` in a browser. If it doesn't load, check DNS, the firewall (ports 80/443), Caddy (`journalctl -u caddy`) and the service. |
-| Registration fails: `Redirect URI not allowed` | The client's redirect host isn't in `ALLOWED_REDIRECT_HOSTS`. Add it, or use `*`. |
+| Registration fails: `Redirect URI not allowed: <url>` | That client's callback URL isn't in `ALLOWED_REDIRECTS`. This can happen if Claude or ChatGPT change their callback URL. Add the exact URL from the message to `ALLOWED_REDIRECTS`, keeping the defaults, and restart. |
+| `Finish signing in in the same browser where you started` | The sign-in was continued in a different browser, or with cookies blocked. Start again from Claude/ChatGPT and finish in the browser that opens. |
+| DNS or connection errors in the log right after installing | The unit blocks private networks. If your server's DNS resolver has a private address, use systemd-resolved (Ubuntu's default), or remove that range from `IPAddressDeny` in the unit. |
+| `Too many requests at once` / `commands running` | One person has more than the allowed number of requests or commands open. Wait, or raise `MAX_CONCURRENT_PER_USER`. |
+| `[files not kept]` / `[stopped: the command wrote more than …]` | A command wrote more files than `MAX_COMMAND_FILES_MB`, or the server is holding `MAX_DOWNLOADS_MB` of download links. Narrow the command, wait for links to expire, or raise the limit. |
+| `"apps" is disabled` / `"event" is disabled` | Working as intended; see [blocked commands](#commands-that-are-blocked). |
 | Sign-in page: `Could not read the scopes enabled on the … app` | Either the App ID or Secret is wrong, or the app can't read its own settings. Check the credentials, or set `FEISHU_SCOPES` / `LARK_SCOPES`. |
 | Feishu/Lark shows error **20029** | The redirect URL isn't registered. Add `https://mcp.example.com/oauth/callback` to the app's security settings exactly, and publish. |
 | Feishu/Lark shows error **20027** | A requested scope isn't enabled on the app. Enable it, or remove it from `*_SCOPES`, and publish. |
@@ -486,7 +522,8 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 - **Custom apps work only within their own organization.** See the note in [step 1](#1-create-the-feishu--lark-app).
 - **One app per brand.** The server supports one Feishu app and one Lark app at a time.
-- **No long-running commands.** Commands that keep running, such as subscribing to live events, are stopped at the timeout.
+- **No long-running commands.** Commands are stopped at the timeout. `event` (live event subscriptions) is blocked.
+- **No `apps` commands.** Developing and deploying Miaoda apps runs git and npm, which this server doesn't allow. Use lark-cli on your own computer for that.
 - **Single process.** Sign-in state and the lark-cli risk cache live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
 
 ---
@@ -501,6 +538,8 @@ npm install
 cp .env.example .env     # set PUBLIC_URL=http://localhost:8787, a SECRET_KEY, and your app credentials
 npm start
 ```
+
+Running this way leaves out the protections that come from the systemd unit (see [step 5](#5-run-it-as-a-service)). It's fine for trying the server yourself, but don't share it with other people this way.
 
 Connect an MCP client that supports OAuth, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector), to `http://localhost:8787/mcp`. Claude and ChatGPT connectors need a public HTTPS URL. For a quick test you can use a tunnel such as `cloudflared tunnel --url http://localhost:8787`. In that case, set `PUBLIC_URL` and the app's redirect URL to the tunnel address.
 
