@@ -2,13 +2,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { config } from './config.js';
-import { COMMANDS, DOMAIN_LABELS, toolGroups } from './commands.js';
+import { COMMANDS, DOMAIN_LABELS, commandsFor, toolGroups } from './commands.js';
 import { checkSharedPaths, runLarkCli } from './larkcli.js';
 import { getUser, getUserAccessToken } from './upstream.js';
 
-const GROUPS = toolGroups();
-const ALL = [...COMMANDS.keys()];
-const HAS_NEEDS_YES = [...COMMANDS.values()].some((c) => c.yes);
 
 function flagValue(flags, name) {
   for (let i = 0; i < flags.length; i++) {
@@ -81,6 +78,13 @@ const FLAGS_DESC = 'The command\'s flags, one item per argument, e.g. ["--chat-i
 
 export function buildServer(userId) {
   const user = getUser(userId);
+  // Only the commands this user's token has the required scopes for (all of them if the scopes aren't known).
+  // The scopes are saved at sign-in and on every token refresh, so the list follows what the user granted.
+  const allowed = commandsFor(user.scope);
+  const groups = toolGroups(allowed);
+  const all = [...COMMANDS.keys()].filter((name) => allowed.has(name));
+  const hidden = COMMANDS.size - all.length;
+  const hasNeedsYes = all.some((name) => COMMANDS.get(name).yes);
   const brandLabel = config.brands[user.brand]?.label || user.brand;
 
   const server = new McpServer(
@@ -97,10 +101,11 @@ export function buildServer(userId) {
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
 Each area (calendar, im, docs, base…) has its own tools: <area>_read to look things up, and <area>_write to create, change, send or delete. Use lark_help to see a command's flags.
-Before sending a message, or changing someone else's data, confirm with the user.${HAS_NEEDS_YES ? `
+Before sending a message, or changing someone else's data, confirm with the user.${hasNeedsYes ? `
 Before deleting, or running a command marked [confirm first], look the item up, tell the user exactly what will happen, and wait for them to say yes.` : ''}
 Use --jq to keep output small.
-Files that commands write come back as download links.`,
+Files that commands write come back as download links.${hidden ? `
+${hidden} commands are hidden because this sign-in doesn't have the permissions they need. If the user asks for one, say so: once the app has the permission, they can reconnect to get it.` : ''}`,
     },
   );
 
@@ -127,7 +132,7 @@ Files that commands write come back as download links.`,
 
   // One tool per lark-cli domain and kind (calendar_read, calendar_write, …), so that each can be
   // allowed or asked about on its own in Claude or ChatGPT. Everything that isn't a read is in the domain's _write tool.
-  for (const { domain, kind, commands } of GROUPS) {
+  for (const { domain, kind, commands } of groups) {
     const label = DOMAIN_LABELS[domain] || domain;
     const subs = commands.map((c) => c.sub);
     const full = commands.map((c) => c.name);
@@ -158,12 +163,12 @@ Files that commands write come back as download links.`,
       run(`${domain} ${command}`, needsYes.has(command) ? withYes(flags) : flags, files, full));
   }
 
-  server.registerTool('lark_help', {
+  if (all.length) server.registerTool('lark_help', {
     title: 'Show a command\'s flags',
     description: 'Show how to use one of the commands offered by the other tools: its flags and examples.',
-    inputSchema: { command: z.enum(ALL).describe('The command to explain, with its domain, e.g. "calendar +agenda".') },
+    inputSchema: { command: z.enum(all).describe('The command to explain, with its domain, e.g. "calendar +agenda".') },
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, ({ command }) => run(command, ['--help'], [], ALL));
+  }, ({ command }) => run(command, ['--help'], [], all));
 
   return server;
 }

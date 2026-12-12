@@ -1,6 +1,9 @@
 // The lark-cli commands this server offers. Everything else is refused.
 //
-// To add a command, add a line: [command, 'read' | 'write', short description, scopes it needs].
+// To add a command, add a line: [command, 'read' | 'write', short description, required scopes, optional scopes].
+// Required scopes are the ones lark-cli checks before it runs the command (its Scopes, or UserScopes when set).
+// A signed-in user who lacks any of them doesn't see the command. Optional scopes (its ConditionalScopes) are
+// only needed for some flags; they are asked for at sign-in but never hide a command. Leave out an empty list.
 // Each lark-cli domain (the command's first word) gets up to two tools: <domain>_read for 'read' commands,
 // and <domain>_write for 'write' commands (anything that creates, changes, sends, shares or deletes).
 // lark-cli refuses its high-risk-write commands without --yes: list those in NEEDS_YES below too, and
@@ -25,25 +28,25 @@ const LIST = [
   ['calendar +list-attendees', 'read', "an event's attendees", ["calendar:calendar.event:read"]],
   ['calendar +meeting', 'read', "video meeting info for events (meeting ID, notes)", ["calendar:calendar.event:read"]],
   ['calendar +join-event', 'write', "join an event from a share link or card", ["calendar:calendar.event:join"]],
-  ['calendar +transfer', 'write', "hand the organizer role to someone else", ["calendar:calendar.event:transfer", "calendar:calendar.event:read"]],
+  ['calendar +transfer', 'write', "hand the organizer role to someone else", ["calendar:calendar.event:transfer"], ["calendar:calendar.event:read"]],
 
   // im
   ['im +chat-search', 'read', "find group chats by name or member", ["im:chat:read"]],
   ['im +chat-list', 'read', "list your chats", ["im:chat:read"]],
-  ['im +chat-messages-list', 'read', "read messages in a chat or direct conversation", ["im:message:readonly", "im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"]],
-  ['im +threads-messages-list', 'read', "read messages in a thread", ["im:message:readonly", "im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"]],
+  ['im +chat-messages-list', 'read', "read messages in a chat or direct conversation", ["im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"], ["im:message:readonly"]],
+  ['im +threads-messages-list', 'read', "read messages in a thread", ["im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"], ["im:message:readonly"]],
   ['im +messages-search', 'read', "search messages across chats", ["search:message", "im:message.reactions:read"]],
-  ['im +messages-mget', 'read', "get messages by ID", ["im:message:readonly", "im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"]],
+  ['im +messages-mget', 'read', "get messages by ID", ["im:message.group_msg:get_as_user", "im:message.p2p_msg:get_as_user", "im:message.reactions:read"], ["im:message:readonly"]],
   // lark-cli calls this 'write' because it saves a file locally; it changes nothing in Feishu/Lark.
   ['im +messages-resources-download', 'read', "download images/files from a message", ["im:message:readonly"]],
-  ['im +messages-send', 'write', "send a message to a chat or person", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
-  ['im +messages-reply', 'write', "reply to a message", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
-  ['im messages delete', 'write', "recall (unsend) a message: --message-id", ["im:message:recall", "im:message", "im:message:send_as_bot"]],
+  ['im +messages-send', 'write', "send a message to a chat or person", ["im:message.send_as_user", "im:message"]],
+  ['im +messages-reply', 'write', "reply to a message", ["im:message.send_as_user", "im:message"]],
+  ['im messages delete', 'write', "recall (unsend) a message: --message-id", [], ["im:message:recall", "im:message"]],
   ['im +chat-members-list', 'read', "members of a chat", ["im:chat.members:read"]],
   ['im +feed-group-list', 'read', "your chat list groups (tags)", ["im:feed_group_v1:read"]],
   ['im +feed-group-list-item', 'read', "chats in a chat list group", ["im:feed_group_v1:read", "im:chat:read"]],
   ['im +feed-group-query-item', 'read', "look up chats in a chat list group by ID", ["im:feed_group_v1:read", "im:chat:read"]],
-  ['im +feed-shortcut-list', 'read', "your pinned chat shortcuts", ["im:feed.shortcut:read", "im:chat:read"]],
+  ['im +feed-shortcut-list', 'read', "your pinned chat shortcuts", ["im:feed.shortcut:read"], ["im:chat:read"]],
   ['im +flag-list', 'read', "your bookmarks", ["im:feed.flag:read"]],
   ['im +message-read-users', 'read', "who has read a message", ["im:message:readonly"]],
   ['im +messages-read-status', 'read', "whether you've read messages", ["im:message:readonly"]],
@@ -57,14 +60,14 @@ const LIST = [
   // docs
   ['docs +search', 'read', "search docs, wiki pages and spreadsheets", ["search:docs:read"]],
   ['docs +fetch', 'read', "read a document's content", ["docx:document:readonly"]],
-  ['docs +media-download', 'read', "download an image or file from a document", ["docs:document.media:download", "docs:permission.member:auth"]],
-  ['docs +create', 'write', "create a document", ["docx:document:create"]],
-  ['docs +update', 'write', "edit a document", ["docx:document:write_only", "docx:document:readonly"]],
+  ['docs +media-download', 'read', "download an image or file from a document", ["docs:document.media:download"], ["docs:permission.member:auth"]],
+  ['docs +create', 'write', "create a document", ["docx:document:create"], ["docs:document.media:upload", "docx:document:write_only", "docx:document:readonly"]],
+  ['docs +update', 'write', "edit a document", ["docx:document:write_only", "docx:document:readonly"], ["docs:document.media:upload", "wiki:node:retrieve"]],
   ['docs +history-list', 'read', "a document's version history", ["docx:document:readonly"]],
   ['docs +history-revert-status', 'read', "progress of a document restore", ["docx:document:readonly"]],
   ['docs +media-preview', 'read', "preview an image or file in a document or comment", ["docs:document.media:download"]],
   ['docs +resource-download', 'read', "download a document's cover image", ["docx:document:readonly", "docs:document.media:download"]],
-  ['docs +script', 'read', "parse, check and profile document drafts in the working directory", ["docx:document:readonly"]],
+  ['docs +script', 'read', "parse, check and profile document drafts in the working directory", [], ["docx:document:readonly"]],
   ['docs +history-revert', 'write', "restore a document to an earlier version", ["docx:document:write_only", "docx:document:readonly"]],
   ['docs +media-insert', 'write', "add an image or file at the end of a document", ["docs:document.media:upload", "docx:document:write_only", "docx:document:readonly"]],
   ['docs +media-upload', 'write', "upload an image or file to a document block", ["docs:document.media:upload"]],
@@ -73,44 +76,44 @@ const LIST = [
   ['docs +whiteboard-update', 'write', "draw on a whiteboard in a document from Mermaid, PlantUML or whiteboard DSL", ["board:whiteboard:node:create"]],
 
   // drive
-  ['drive +inspect', 'read', "identify a document URL (type, title, token)", ["drive:drive.metadata:readonly", "wiki:node:retrieve"]],
-  ['drive +download', 'read', "download a file from Drive", ["drive:file:download", "drive:drive.metadata:readonly", "wiki:node:retrieve", "docs:permission.member:auth"]],
-  ['drive +export', 'read', "export a doc/sheet/base to a file (PDF, Word, Excel…)", ["docs:document.content:read", "docs:document:export", "docx:document:readonly", "drive:drive.metadata:readonly", "wiki:node:retrieve"]],
-  ['drive +list-comments', 'read', "list comments on a document", ["docs:document.comment:read", "wiki:node:retrieve"]],
+  ['drive +inspect', 'read', "identify a document URL (type, title, token)", ["drive:drive.metadata:readonly"], ["wiki:node:retrieve"]],
+  ['drive +download', 'read', "download a file from Drive", ["drive:file:download"], ["docs:permission.member:auth", "drive:drive.metadata:readonly", "wiki:node:retrieve"]],
+  ['drive +export', 'read', "export a doc/sheet/base to a file (PDF, Word, Excel…)", ["docs:document.content:read", "docs:document:export", "docx:document:readonly", "drive:drive.metadata:readonly"], ["wiki:node:retrieve"]],
+  ['drive +list-comments', 'read', "list comments on a document", ["docs:document.comment:read"], ["wiki:node:retrieve"]],
   ['drive +upload', 'write', "upload a file to Drive", ["drive:file:upload", "drive:drive.metadata:readonly"]],
   ['drive +add-comment', 'write', "comment on a document", ["drive:drive.metadata:readonly", "docx:document:readonly", "docs:document.comment:create", "docs:document.comment:write_only"]],
   ['drive +delete', 'write', "delete a file or folder (it goes to the trash)", ["space:document:delete", "drive:drive.metadata:readonly"]],
-  ['drive +batch-query-comments', 'read', "get comments by ID", ["docs:document.comment:read", "wiki:node:read"]],
+  ['drive +batch-query-comments', 'read', "get comments by ID", ["docs:document.comment:read"], ["wiki:node:read"]],
   ['drive +cover', 'read', "list or download cover presets for a file", ["drive:file:download"]],
   ['drive +export-download', 'read', "download a finished export by file token", ["docs:document:export"]],
-  ['drive +list-replies', 'read', "replies to a comment", ["docs:document.comment:read", "wiki:node:read"]],
+  ['drive +list-replies', 'read', "replies to a comment", ["docs:document.comment:read"], ["wiki:node:read"]],
   ['drive +member-list', 'read', "who a file is shared with", ["docs:permission.member:retrieve"]],
   ['drive +permission-get-setting', 'read', "a file's sharing and security settings", ["docs:permission.setting:read"]],
-  ['drive +preview', 'read', "view or download a file's content or previews", ["drive:file:download", "drive:drive.metadata:readonly", "wiki:node:retrieve"]],
+  ['drive +preview', 'read', "view or download a file's content or previews", ["drive:file:download"], ["drive:drive.metadata:readonly", "wiki:node:retrieve"]],
   // lark-cli calls this 'write' because it saves files locally; it changes nothing in Feishu/Lark.
   ['drive +pull', 'read', "download a Drive folder's files", ["drive:drive.metadata:readonly", "drive:file:download"]],
   ['drive +search', 'read', "search docs, wiki pages and files with filters", ["search:docs:read"]],
   ['drive +secure-label-list', 'read', "security labels you can use", ["docs:secure_label:readonly"]],
-  ['drive +status', 'read', "compare uploaded files with a Drive folder", ["drive:drive.metadata:readonly", "drive:file:download"]],
+  ['drive +status', 'read', "compare uploaded files with a Drive folder", ["drive:drive.metadata:readonly"], ["drive:file:download"]],
   ['drive +task_result', 'read', "progress of an import, export, move or delete", []],
   ['drive +version-get', 'read', "download a version of a file", ["drive:file:download"]],
   ['drive +version-history', 'read', "a file's version history", ["drive:file:download"]],
-  ['drive +add-reply', 'write', "reply to a comment", ["docs:document.comment:create", "wiki:node:read"]],
+  ['drive +add-reply', 'write', "reply to a comment", ["docs:document.comment:create"], ["wiki:node:read"]],
   ['drive +apply-permission', 'write', "ask the owner for view or edit access", ["docs:permission.member:apply"]],
-  ['drive +copy', 'write', "copy a file or document into a folder", ["docs:document:copy", "drive:drive.metadata:readonly", "wiki:node:retrieve"]],
+  ['drive +copy', 'write', "copy a file or document into a folder", ["docs:document:copy"], ["drive:drive.metadata:readonly", "wiki:node:retrieve"]],
   ['drive +create-folder', 'write', "create a folder", ["space:folder:create"]],
   ['drive +create-shortcut', 'write', "add a shortcut to a file in another folder", ["space:document:shortcut"]],
-  ['drive +import', 'write', "import a file as a doc, sheet, base or slides", ["docs:document.media:upload", "docs:document:import", "wiki:node:retrieve"]],
+  ['drive +import', 'write', "import a file as a doc, sheet, base or slides", ["docs:document.media:upload", "docs:document:import"], ["wiki:node:retrieve"]],
   ['drive +move', 'write', "move a file or folder", ["space:document:move"]],
-  ['drive +react-reply', 'write', "add or remove an emoji reaction on a comment reply", ["docs:document.comment:write_only", "wiki:node:read"]],
-  ['drive +resolve-comment', 'write', "mark a comment resolved", ["docs:document.comment:write_only", "wiki:node:read"]],
-  ['drive +restore-comment', 'write', "reopen a resolved comment", ["docs:document.comment:write_only", "wiki:node:read"]],
+  ['drive +react-reply', 'write', "add or remove an emoji reaction on a comment reply", ["docs:document.comment:write_only"], ["wiki:node:read"]],
+  ['drive +resolve-comment', 'write', "mark a comment resolved", ["docs:document.comment:write_only"], ["wiki:node:read"]],
+  ['drive +restore-comment', 'write', "reopen a resolved comment", ["docs:document.comment:write_only"], ["wiki:node:read"]],
   ['drive +secure-label-update', 'write', "set a file's security label", ["docs:secure_label:write_only"]],
-  ['drive +sync', 'write', "two-way sync of uploaded files with a Drive folder", ["drive:drive.metadata:readonly", "drive:file:download", "drive:file:upload", "space:folder:create"]],
-  ['drive +update-reply', 'write', "edit a comment reply", ["docs:document.comment:write_only", "wiki:node:read"]],
-  ['drive +update-title', 'write', "rename a file, folder, document or wiki page", ["drive:file:upload"]],
+  ['drive +sync', 'write', "two-way sync of uploaded files with a Drive folder", ["drive:drive.metadata:readonly"], ["drive:file:download", "drive:file:upload", "space:folder:create"]],
+  ['drive +update-reply', 'write', "edit a comment reply", ["docs:document.comment:write_only"], ["wiki:node:read"]],
+  ['drive +update-title', 'write', "rename a file, folder, document or wiki page", [], ["drive:file:upload"]],
   ['drive +version-revert', 'write', "restore a file to an earlier version", ["drive:file:upload"]],
-  ['drive +delete-reply', 'write', "delete a comment reply", ["docs:document.comment:write_only", "wiki:node:read"]],
+  ['drive +delete-reply', 'write', "delete a comment reply", ["docs:document.comment:write_only"], ["wiki:node:read"]],
   ['drive +member-add', 'write', "share a file: add a collaborator", ["docs:permission.member:create"]],
   ['drive +member-remove', 'write', "stop sharing a file with someone", ["docs:permission.member:delete"]],
   ['drive +push', 'write', "upload files into a Drive folder (--delete-remote also deletes Drive files not uploaded)", ["drive:drive.metadata:readonly", "drive:file:upload", "space:folder:create"]],
@@ -170,13 +173,13 @@ const LIST = [
   ['sheets +cells-set-style', 'write', "style cells (font, color, borders, number format…)", ["sheets:spreadsheet:write_only"]],
   ['sheets +cells-unmerge', 'write', "unmerge cells", ["sheets:spreadsheet:write_only"]],
   ['sheets +chart-config-update', 'write', "change a chart's titles, axes, legend or colors", ["sheets:spreadsheet:read", "sheets:spreadsheet:write_only"]],
-  ['sheets +chart-create', 'write', "create a chart from a full definition", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +chart-create', 'write', "create a chart from a full definition", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +chart-create-basic', 'write', "create a chart from a type and data range", ["sheets:spreadsheet:write_only"]],
   ['sheets +chart-data-update', 'write', "change a chart's data range", ["sheets:spreadsheet:read", "sheets:spreadsheet:write_only"]],
-  ['sheets +chart-update', 'write', "change a chart", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +chart-update', 'write', "change a chart", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +cols-resize', 'write', "set column widths", ["sheets:spreadsheet:write_only"]],
-  ['sheets +cond-format-create', 'write', "add a conditional format rule", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +cond-format-update', 'write', "change a conditional format rule", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +cond-format-create', 'write', "add a conditional format rule", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +cond-format-update', 'write', "change a conditional format rule", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +csv-put', 'write', "paste CSV into a sheet", ["sheets:spreadsheet:write_only"]],
   ['sheets +dim-freeze', 'write', "freeze rows and/or columns", ["sheets:spreadsheet:write_only"]],
   ['sheets +dim-group', 'write', "group rows or columns", ["sheets:spreadsheet:write_only"]],
@@ -189,12 +192,12 @@ const LIST = [
   ['sheets +dropdown-update', 'write', "set one dropdown across many ranges", ["sheets:spreadsheet:write_only"]],
   ['sheets +filter-create', 'write', "add a filter to a sheet", ["sheets:spreadsheet:write_only"]],
   ['sheets +filter-update', 'write', "change a sheet's filter", ["sheets:spreadsheet:write_only"]],
-  ['sheets +filter-view-create', 'write', "create a filter view", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +filter-view-update', 'write', "change a filter view", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +filter-view-create', 'write', "create a filter view", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +filter-view-update', 'write', "change a filter view", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +float-image-create', 'write', "add a floating image", ["sheets:spreadsheet:write_only"]],
   ['sheets +float-image-update', 'write', "change a floating image", ["sheets:spreadsheet:write_only"]],
-  ['sheets +pivot-create', 'write', "create a pivot table", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +pivot-update', 'write', "change a pivot table", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +pivot-create', 'write', "create a pivot table", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +pivot-update', 'write', "change a pivot table", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +range-copy', 'write', "copy a range", ["sheets:spreadsheet:write_only"]],
   ['sheets +range-fill', 'write', "autofill a range (copy or series)", ["sheets:spreadsheet:write_only"]],
   ['sheets +range-move', 'write', "cut and paste a range", ["sheets:spreadsheet:write_only"]],
@@ -209,23 +212,23 @@ const LIST = [
   ['sheets +sheet-set-tab-color', 'write', "set a tab's color", ["sheets:spreadsheet:write_only"]],
   ['sheets +sheet-show-gridline', 'write', "show gridlines", ["sheets:spreadsheet:write_only"]],
   ['sheets +sheet-unhide', 'write', "unhide a sheet (tab)", ["sheets:spreadsheet:write_only"]],
-  ['sheets +sparkline-create', 'write', "add sparklines", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +sparkline-update', 'write', "change sparklines", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +styles-put', 'write', "apply styles, merges, sizes and freezes in one go", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +sparkline-create', 'write', "add sparklines", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +sparkline-update', 'write', "change sparklines", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +styles-put', 'write', "apply styles, merges, sizes and freezes in one go", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +table-put', 'write', "write a typed table (columns and rows)", ["sheets:spreadsheet:read", "sheets:spreadsheet:write_only"]],
   ['sheets +workbook-import', 'write', "import an xlsx/xls/csv file as a new spreadsheet", ["docs:document.media:upload", "docs:document:import"]],
-  ['sheets +batch-update', 'write', "run several write commands in one request (no rollback)", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +batch-update', 'write', "run several write commands in one request (no rollback)", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +cells-batch-clear', 'write', "clear many ranges at once", ["sheets:spreadsheet:write_only"]],
-  ['sheets +chart-delete', 'write', "delete a chart", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +cond-format-delete', 'write', "delete a conditional format rule", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +chart-delete', 'write', "delete a chart", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +cond-format-delete', 'write', "delete a conditional format rule", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +dim-delete', 'write', "delete rows or columns", ["sheets:spreadsheet:write_only"]],
   ['sheets +dropdown-delete', 'write', "remove dropdowns from ranges", ["sheets:spreadsheet:write_only"]],
   ['sheets +filter-delete', 'write', "remove a sheet's filter", ["sheets:spreadsheet:write_only"]],
-  ['sheets +filter-view-delete', 'write', "delete a filter view", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +float-image-delete', 'write', "delete a floating image", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +filter-view-delete', 'write', "delete a filter view", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +float-image-delete', 'write', "delete a floating image", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
   ['sheets +history-revert', 'write', "restore a spreadsheet to an earlier version", ["sheets:spreadsheet:write_only"]],
-  ['sheets +pivot-delete', 'write', "delete a pivot table", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +sparkline-delete', 'write', "delete sparklines", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
+  ['sheets +pivot-delete', 'write', "delete a pivot table", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
+  ['sheets +sparkline-delete', 'write', "delete sparklines", ["sheets:spreadsheet:write_only"], ["sheets:spreadsheet:read"]],
 
   // base
   ['base +base-get', 'read', "look up a base", ["base:app:read"]],
@@ -273,7 +276,7 @@ const LIST = [
   ['base +template-list', 'read', "base templates in a category", ["base:template:read"]],
   ['base +template-search', 'read', "search base templates", ["base:template:read"]],
   ['base +title-resolve', 'read', "find a base by title or keyword", ["search:docs:read"]],
-  ['base +url-resolve', 'read', "turn a base or BaseApp URL into IDs", ["base:block:read", "base:field:read", "base:record:read", "wiki:node:retrieve"]],
+  ['base +url-resolve', 'read', "turn a base or BaseApp URL into IDs", [], ["base:block:read", "base:field:read", "base:record:read", "wiki:node:retrieve"]],
   ['base +view-get', 'read', "a view", ["base:view:read"]],
   ['base +view-get-card', 'read', "a view's card settings", ["base:view:read"]],
   ['base +view-get-filter', 'read', "a view's filter", ["base:view:read"]],
@@ -354,7 +357,7 @@ const LIST = [
   ['task +complete', 'write', "mark a task done", ["task:task:write"]],
   ['task +comment', 'write', "comment on a task", ["task:comment:write"]],
   ['task +assign', 'write', "assign or unassign people", ["task:task:write"]],
-  ['task tasks delete', 'write', "delete a task: --task-guid", ["task:task:delete", "task:task:write"]],
+  ['task tasks delete', 'write', "delete a task: --task-guid", [], ["task:task:delete", "task:task:write"]],
   ['task +get-related-tasks', 'read', "tasks related to you", ["task:task:read"]],
   ['task +tasklist-search', 'read', "search tasklists", ["task:tasklist:read"]],
   ['task +followers', 'write', "add or remove task followers", ["task:task:write"]],
@@ -374,7 +377,7 @@ const LIST = [
 
   // minutes
   ['minutes +search', 'read', "search meeting minutes", ["minutes:minutes.search:read"]],
-  ['minutes +detail', 'read', "read minutes: summary, to-dos, chapters, transcript", ["minutes:minutes.basic:read", "minutes:minutes.artifacts:read"]],
+  ['minutes +detail', 'read', "read minutes: summary, to-dos, chapters, transcript", ["minutes:minutes.basic:read"], ["minutes:minutes.artifacts:read"]],
   ['minutes +download', 'read', "download a recording's audio/video", ["minutes:minutes.media:export"]],
   ['minutes +apply-permission', 'write', "ask for view or edit access to minutes", ["minutes:permission:apply"]],
   ['minutes +speaker-replace', 'write', "change who a speaker is in the transcript", ["minutes:minutes:readonly", "minutes:minutes:update"]],
@@ -434,8 +437,8 @@ const NEEDS_YES = new Set([
   'task tasks delete',
 ]);
 
-export const COMMANDS = new Map(LIST.map(([name, access, summary, scopes]) => [name, {
-  access, summary, scopes,
+export const COMMANDS = new Map(LIST.map(([name, access, summary, scopes, optionalScopes = []]) => [name, {
+  access, summary, scopes, optionalScopes,
   // The client's approval of the <domain>_write call is the confirmation lark-cli asks for with --yes.
   yes: NEEDS_YES.has(name),
 }]));
@@ -443,14 +446,25 @@ for (const name of NEEDS_YES) if (!COMMANDS.has(name)) throw new Error(`NEEDS_YE
 
 // User scopes the commands above need (asked for at sign-in, if the app has them enabled).
 // Scopes for sending as the bot are left out: users sign in as themselves.
-export const NEEDED_SCOPES = new Set(LIST.flatMap(([, , , scopes]) => scopes).filter((s) => !s.includes('as_bot')));
+export const NEEDED_SCOPES = new Set(LIST.flatMap(([, , , scopes, optional = []]) => [...scopes, ...optional])
+  .filter((s) => !s.includes('as_bot')));
+
+// The commands a user can run: those whose required scopes they were all granted.
+// `granted` is the token's scope string (space-separated). With no scope string, every command is offered.
+export function commandsFor(granted) {
+  if (!granted) return new Set(COMMANDS.keys());
+  const have = new Set(granted.split(/[\s,]+/).filter(Boolean));
+  return new Set([...COMMANDS].filter(([, c]) => c.scopes.every((s) => have.has(s))).map(([name]) => name));
+}
 
 // The commands grouped into tools, in list order:
 // [{ domain, kind: 'read' | 'write', commands: [{ name, sub, access, summary, yes }] }].
 // `sub` is the command without its domain ('+agenda' for 'calendar +agenda'); the tools take that.
-export function toolGroups() {
+// With `only` (a set of command names), other commands are left out, and so are tools left with none.
+export function toolGroups(only) {
   const groups = new Map();
   for (const [name, access, summary] of LIST) {
+    if (only && !only.has(name)) continue;
     const { yes } = COMMANDS.get(name);
     const [domain, ...rest] = name.split(' ');
     const kind = access === 'read' ? 'read' : 'write';
