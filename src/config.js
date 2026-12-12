@@ -1,26 +1,18 @@
-// All settings come from environment variables (see .env.example). On a server they live in
-// /etc/lark-mcp/lark-mcp.env, which systemd passes in (EnvironmentFile=).
+// All settings, from the settings file (see src/settings.js and config.example.toml).
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractLarkCli, isSea } from './runtime.js';
+import { DEFAULT_FILE, fileKey, loadSettings } from './settings.js';
 
-// The settings file. systemd passes it in; the executable also reads it itself when started by hand
-// (settings already in the environment win). LARK_MCP_CONFIG names another file.
-// `npm start` reads .env in the source folder instead, for trying the server locally.
-export const CONFIG_FILE = process.env.LARK_MCP_CONFIG || '/etc/lark-mcp/lark-mcp.env';
-if (process.env.LARK_MCP_CONFIG) {
-  process.loadEnvFile(CONFIG_FILE); // named on purpose, so it must be there
-} else if (isSea) {
-  // Root-only under systemd, which has already passed the settings in.
-  try { process.loadEnvFile(CONFIG_FILE); } catch { /* none, or not readable */ }
-}
-
-const env = process.env;
+// The single-file build lives on its own: data defaults to the folder it is in.
+const root = isSea ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { file, settings: env } = loadSettings(isSea ? null : root);
+const where = file || DEFAULT_FILE;
 
 function required(name) {
   const v = env[name];
-  if (!v) throw new Error(`Missing required setting ${name}: set it in ${CONFIG_FILE} (see .env.example)`);
+  if (!v) throw new Error(`Missing required setting ${fileKey(name)} in ${where} (see config.example.toml)`);
   return v;
 }
 
@@ -51,16 +43,14 @@ for (const [brand, ep] of Object.entries(BRAND_ENDPOINTS)) {
   };
 }
 if (Object.keys(brands).length === 0) {
-  throw new Error(`Configure at least one app in ${CONFIG_FILE}: FEISHU_APP_ID/FEISHU_APP_SECRET and/or LARK_APP_ID/LARK_APP_SECRET`);
+  throw new Error(`Configure at least one app in ${where}: app_id and app_secret under [feishu] and/or [lark]`);
 }
 
 const publicUrl = new URL(required('PUBLIC_URL'));
-// The single-file build lives on its own: settings and data default to the folder it is in.
-const root = isSea ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = path.resolve(env.DATA_DIR || path.join(root, 'data'));
 
 const secret = required('SECRET_KEY');
-if (secret.length < 32) throw new Error('SECRET_KEY must be at least 32 characters (try: openssl rand -hex 32)');
+if (secret.length < 32) throw new Error('secret_key must be at least 32 characters (try: openssl rand -hex 32)');
 
 export const config = {
   port: Number(env.PORT || 8787),
@@ -75,7 +65,7 @@ export const config = {
   // Redirect URIs that connectors may register: full URIs (exact match) or hosts (exact match,
   // any path/port; meant for localhost). Stops someone registering their own client to phish a
   // user's Feishu/Lark sign-in. "*" allows anything.
-  allowedRedirects: list(env.ALLOWED_REDIRECTS || env.ALLOWED_REDIRECT_HOSTS || [
+  allowedRedirects: list(env.ALLOWED_REDIRECTS || [
     'https://claude.ai/api/mcp/auth_callback',
     'https://claude.com/api/mcp/auth_callback',
     'https://chatgpt.com/connector_platform_oauth_redirect',

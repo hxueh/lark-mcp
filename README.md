@@ -157,7 +157,7 @@ For example, `im_write` with:
 
 - **Bare words after the command.** Only flags may follow it.
 - **File paths outside the working directory** that point at places shared between users: `/tmp`, `/var/tmp`, `/dev/shm` and `~/…`. Plain file names work, e.g. `--file report.pdf`.
-- **Acting as the app's bot** (`--as bot`), unless you set `ALLOW_BOT=true`.
+- **Acting as the app's bot** (`--as bot`), unless you set `allow_bot = true`.
 
 ### Changing the commands
 
@@ -198,13 +198,13 @@ gh auth login --with-token          # paste the GitHub token, then press Ctrl-D
 
 # 2. Download the server
 mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
-gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern lark-mcp.env.example
+gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern config.example.toml
 sh update.sh
 
-# 3. Settings, in /etc/lark-mcp: PUBLIC_URL, SECRET_KEY (from: openssl rand -hex 32), and your app's ID and secret
+# 3. Settings, in /etc/lark-mcp/config.toml: public_url, secret_key (from: openssl rand -hex 32), and your app's ID and secret
 install -d -m 700 /etc/lark-mcp
-install -m 600 lark-mcp.env.example /etc/lark-mcp/lark-mcp.env
-nano /etc/lark-mcp/lark-mcp.env
+install -m 600 config.example.toml /etc/lark-mcp/config.toml
+nano /etc/lark-mcp/config.toml
 
 # 4. Start it
 cp lark-mcp.service /etc/systemd/system/
@@ -266,7 +266,7 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
    - Create a version and submit it for release. Your organization's admin may need to approve it.
    - Permission and security changes only take effect after a new version is published.
 
-**Which scopes are requested at sign-in.** The server reads your app's settings and requests the scopes that are both **enabled on the app** and **needed by the commands**, plus `offline_access`. Other scopes enabled on the app aren't requested. Scopes the commands need but the app lacks are listed in the log at the first sign-in. Change the app's scopes and the next sign-in picks up the change; the server checks again every 10 minutes. If reading the app's settings fails, the sign-in page shows an error. In that case, list the scopes yourself in `FEISHU_SCOPES` / `LARK_SCOPES` (space-separated).
+**Which scopes are requested at sign-in.** The server reads your app's settings and requests the scopes that are both **enabled on the app** and **needed by the commands**, plus `offline_access`. Other scopes enabled on the app aren't requested. Scopes the commands need but the app lacks are listed in the log at the first sign-in. Change the app's scopes and the next sign-in picks up the change; the server checks again every 10 minutes. If reading the app's settings fails, the sign-in page shows an error. In that case, list the scopes yourself with `scopes` under `[feishu]` / `[lark]` in the [settings file](#configuration-reference).
 
 > **Who can sign in:** a custom app (自建应用) only accepts users from the organization that created it. To let people from *other* organizations connect, you need a marketplace app (商店应用 / store app), which goes through Feishu/Lark's review. That is outside the scope of this README.
 
@@ -307,7 +307,7 @@ Then download the setup files and the executable into `/opt/lark-mcp`:
 
 ```bash
 sudo mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
-sudo gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern lark-mcp.env.example
+sudo gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern config.example.toml
 sudo sh update.sh
 ```
 
@@ -338,34 +338,36 @@ cd /opt/lark-mcp
 sudo npm ci --omit=dev
 ```
 
-`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform. In the steps below, the setup files are in `deploy/`, `lark-mcp.env.example` is `.env.example` in the top folder, and in the service file you swap the `ExecStart=` line for the one in its comment.
+`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform. In the steps below, the setup files are in `deploy/`, `config.example.toml` is in the top folder, and in the service file you swap the `ExecStart=` line for the one in its comment.
 
 ### 4. Configure
 
-The settings live in **`/etc/lark-mcp/lark-mcp.env`**, in a folder of their own that only root can open. The file holds the app secrets. systemd reads it as root when it starts the service, so the service account itself doesn't need to read it, and can't.
+The settings live in **`/etc/lark-mcp/config.toml`**, in a folder of their own that only root can open. The file holds the app secrets. systemd reads it as root when it starts the service and hands the service a private copy, so the service account itself never needs to read `/etc/lark-mcp`, and can't.
 
 ```bash
 cd /opt/lark-mcp
 sudo install -d -m 700 /etc/lark-mcp
-sudo install -m 600 lark-mcp.env.example /etc/lark-mcp/lark-mcp.env     # from source: .env.example
-openssl rand -hex 32          # copy the output into SECRET_KEY
-sudo nano /etc/lark-mcp/lark-mcp.env
+sudo install -m 600 config.example.toml /etc/lark-mcp/config.toml
+openssl rand -hex 32          # copy the output into secret_key
+sudo nano /etc/lark-mcp/config.toml
 ```
 
-Fill in at least the following. Leave a brand's lines empty to turn it off.
+Fill in at least the following. To turn a brand off, delete its section or leave its `app_id` empty.
 
-```ini
-PUBLIC_URL=https://mcp.example.com
-SECRET_KEY=<64 hex characters from openssl>
+```toml
+public_url = "https://mcp.example.com"
+secret_key = "<64 hex characters from openssl>"
 
-FEISHU_APP_ID=cli_xxxxxxxxxxxx
-FEISHU_APP_SECRET=xxxxxxxxxxxxxxxx
+[feishu]
+app_id = "cli_xxxxxxxxxxxx"
+app_secret = "xxxxxxxxxxxxxxxx"
 
-LARK_APP_ID=cli_yyyyyyyyyyyy
-LARK_APP_SECRET=yyyyyyyyyyyyyyyy
+[lark]
+app_id = "cli_yyyyyyyyyyyy"
+app_secret = "yyyyyyyyyyyyyyyy"
 ```
 
-`install -m 600` has already made the file readable by root only. If you created it another way, run `sudo chown root:root /etc/lark-mcp/lark-mcp.env && sudo chmod 600 /etc/lark-mcp/lark-mcp.env`.
+`install -m 600` has already made the file readable by root only. If you created it another way, run `sudo chown root:root /etc/lark-mcp/config.toml && sudo chmod 600 /etc/lark-mcp/config.toml`.
 
 See the [configuration reference](#configuration-reference) for all settings.
 
@@ -423,7 +425,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 180s;       # longer than COMMAND_TIMEOUT_SECONDS
+        proxy_read_timeout 180s;       # longer than command_timeout_seconds
     }
 }
 ```
@@ -453,42 +455,50 @@ Each person who uses the connector signs in with their own account.
 
 ## Configuration reference
 
-All settings are environment variables, kept in **`/etc/lark-mcp/lark-mcp.env`** (one `NAME=value` per line). Edit it with `sudo nano /etc/lark-mcp/lark-mcp.env`, then restart the service: `sudo systemctl restart lark-mcp`.
+All settings are in **`/etc/lark-mcp/config.toml`**, a [TOML](https://toml.io) file. [`config.example.toml`](config.example.toml) lists every setting with its default. Edit it with `sudo nano /etc/lark-mcp/config.toml`, then restart the service: `sudo systemctl restart lark-mcp`.
 
-The systemd unit passes the file to the service. When you start the executable by hand, it reads the same file itself, if it can; to use another file, set `LARK_MCP_CONFIG=/path/to/file`. Only `npm start`, for [running locally](#running-locally), reads `.env` in the source folder instead.
+General settings come first. Each app's settings go in its own section, `[feishu]` or `[lark]`. A general setting written below a section belongs to that section, so the server refuses it; keep general settings above the first `[section]`. Unknown settings are refused too, so a typo doesn't go unnoticed.
+
+Where the server looks for the file:
+1. Under systemd: the private copy the unit hands it (`LoadCredential=`, from `/etc/lark-mcp/config.toml`).
+2. The file named by the environment variable `LARK_MCP_CONFIG`, if set.
+3. `/etc/lark-mcp/config.toml`.
+4. With `npm start` only: `config.toml` in the source folder.
+
+An environment variable named after a setting overrides it: `PORT` for `port`, `FEISHU_APP_ID` for `app_id` under `[feishu]`. The systemd unit uses this to set `DATA_DIR` to `/var/lib/lark-mcp`; otherwise, put settings in the file.
 
 ### Required
 
 | Setting | Example | Meaning |
 |---|---|---|
-| `PUBLIC_URL` | `https://mcp.example.com` | The public HTTPS address, with no trailing slash. Must be `https` unless it's `localhost`. |
-| `SECRET_KEY` | 64 hex chars | Encrypts stored Feishu/Lark tokens. Changing it signs everyone out. |
+| `public_url` | `"https://mcp.example.com"` | The public HTTPS address, with no trailing slash. Must be `https` unless it's `localhost`. |
+| `secret_key` | 64 hex characters | Encrypts stored Feishu/Lark tokens. Changing it signs everyone out. |
 
-You also need at least one app (one brand):
+You also need at least one app (one brand), in its section:
 
 | Setting | Meaning |
 |---|---|
-| `FEISHU_APP_ID`, `FEISHU_APP_SECRET` | Enables **Feishu**, using open.feishu.cn |
-| `LARK_APP_ID`, `LARK_APP_SECRET` | Enables **Lark**, using open.larksuite.com |
+| `[feishu]` `app_id`, `app_secret` | Enables **Feishu**, using open.feishu.cn |
+| `[lark]` `app_id`, `app_secret` | Enables **Lark**, using open.larksuite.com |
 
 ### Optional
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `FEISHU_SCOPES`, `LARK_SCOPES` | the needed scopes the app has enabled | Space-separated scopes to request at sign-in, instead of reading them from the app. `offline_access` is always added. |
-| `ALLOWED_REDIRECTS` | Claude's and ChatGPT's callback URLs, plus `localhost 127.0.0.1 [::1]` | Which apps may register as connectors. Space-separated. Full URLs must match exactly; a bare host (meant for localhost, where clients choose their own port) allows any path and port on exactly that host. `*` allows anything. See [security](#security-model). The old name `ALLOWED_REDIRECT_HOSTS` still works. |
-| `ALLOW_BOT` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
-| `COMMAND_TIMEOUT_SECONDS` | `120` | A command is stopped after this long. |
-| `MAX_OUTPUT_KB` | `200` | Output beyond this is cut off, and the model is told to narrow it, e.g. with `--jq` or paging. |
-| `MAX_UPLOAD_MB` | `10` | Total size of the `files` in one call. |
-| `MAX_COMMAND_FILES_MB` | `500` | Files one command may write. The command is stopped if it goes over. |
-| `MAX_DOWNLOADS_MB` | `2000` | Total size of all download links held at once. When full, new files aren't kept until old links expire. |
-| `MAX_CONCURRENT` | `8` | lark-cli commands running at once, server-wide. Others wait their turn. |
-| `MAX_CONCURRENT_PER_USER` | `3` | Commands one person can run at once. |
-| `DOWNLOAD_TTL_MINUTES` | `60` | How long download links work. |
-| `PORT`, `HOST` | `8787`, `127.0.0.1` | Where the server listens. Keep `HOST` on localhost behind a proxy. |
-| `DATA_DIR` | `data` next to the executable, or in the source folder (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. The executable also unpacks lark-cli here, into `bin/`. |
-| `LARK_CLI_PATH` | the one built into the executable, or installed by npm | Use a different lark-cli binary. |
+| `scopes` under `[feishu]` / `[lark]` | the needed scopes the app has enabled | A list of scopes to request at sign-in, e.g. `["offline_access", "im:chat:read"]`, instead of reading them from the app. `offline_access` is always added. |
+| `allowed_redirects` | Claude's and ChatGPT's callback URLs, plus `localhost 127.0.0.1 [::1]` | Which apps may register as connectors. A list, e.g. `["https://claude.ai/api/mcp/auth_callback", "localhost"]`. Full URLs must match exactly; a bare host (meant for localhost, where clients choose their own port) allows any path and port on exactly that host. `*` allows anything. See [security](#security-model). |
+| `allow_bot` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
+| `command_timeout_seconds` | `120` | A command is stopped after this long. |
+| `max_output_kb` | `200` | Output beyond this is cut off, and the model is told to narrow it, e.g. with `--jq` or paging. |
+| `max_upload_mb` | `10` | Total size of the `files` in one call. |
+| `max_command_files_mb` | `500` | Files one command may write. The command is stopped if it goes over. |
+| `max_downloads_mb` | `2000` | Total size of all download links held at once. When full, new files aren't kept until old links expire. |
+| `max_concurrent` | `8` | lark-cli commands running at once, server-wide. Others wait their turn. |
+| `max_concurrent_per_user` | `3` | Commands one person can run at once. |
+| `download_ttl_minutes` | `60` | How long download links work. |
+| `port`, `host` | `8787`, `"127.0.0.1"` | Where the server listens. Keep `HOST` on localhost behind a proxy. |
+| `data_dir` | `data` next to the executable, or in the source folder (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. The executable also unpacks lark-cli here, into `bin/`. |
+| `lark_cli_path` | the one built into the executable, or installed by npm | Use a different lark-cli binary. |
 
 ---
 
@@ -554,7 +564,7 @@ Servers install from GitHub releases, so a change reaches them only once it is m
 |---|---|
 | `lark-mcp-linux-x64`, `lark-mcp-linux-arm64` | The executables, for x86-64 and ARM64 servers |
 | `lark-mcp-linux-x64.sha256`, `lark-mcp-linux-arm64.sha256` | Their checksums, which `update.sh` checks |
-| `update.sh`, `lark-mcp.service`, `Caddyfile`, `lark-mcp.env.example` | The setup files used in [deployment](#deployment-at-a-glance) |
+| `update.sh`, `lark-mcp.service`, `Caddyfile`, `config.example.toml` | The setup files used in [deployment](#deployment-at-a-glance) |
 
 If the build fails, the release has no executables and servers can't install it. Fix the problem on `main`, delete the release and its tag on GitHub, and release again.
 
@@ -592,11 +602,11 @@ Users can also revoke the app themselves from their Feishu/Lark account settings
 
 ### Backups
 
-Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` together. The stored tokens can't be decrypted without `SECRET_KEY`. Losing the database only means everyone signs in again.
+Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/config.toml` together. The stored tokens can't be decrypted without `secret_key`. Losing the database only means everyone signs in again.
 
 ### Changing the domain
 
-1. Update `PUBLIC_URL`.
+1. Update `public_url`.
 2. Update the redirect URL in each app's security settings, and publish a new version.
 3. Update the Caddy or nginx config.
 4. Restart the service.
@@ -607,9 +617,9 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` togethe
 ## Security model
 
 **Secrets at rest**
-- Feishu/Lark user tokens are encrypted with AES-256-GCM, using a key derived from `SECRET_KEY`.
+- Feishu/Lark user tokens are encrypted with AES-256-GCM, using a key derived from `secret_key`.
 - Codes and tokens this server issues to connectors are stored only as SHA-256 hashes.
-- App secrets stay in `/etc/lark-mcp/lark-mcp.env`, in a folder only root can open. systemd passes the settings to the service when it starts.
+- App secrets stay in `/etc/lark-mcp/config.toml`, in a folder only root can open. When the service starts, systemd hands it a private copy that no other account can read.
 
 **Isolation between users and from the server**
 - Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards. Its own temporary files go into that call's private folder.
@@ -627,7 +637,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` togethe
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
 - Deleting is possible, but only through the `<area>_write` tools, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the `'delete'` lines from `src/commands.js` and restart.
-- Bot identity is off unless `ALLOW_BOT=true`. Without the app secret, lark-cli itself refuses bot commands.
+- Bot identity is off unless `allow_bot = true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
 - Connectors can register only with exactly the allowed redirect URLs: Claude's, ChatGPT's and localhost by default. This stops someone registering their own "connector" and tricking a user into sending them a sign-in.
@@ -653,31 +663,33 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` togethe
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Service won't start: `Missing required setting …` | A required value in `/etc/lark-mcp/lark-mcp.env` is empty. |
-| Service won't start: `Failed to load environment files` | `/etc/lark-mcp/lark-mcp.env` is missing. Create it as in [step 4](#4-configure). |
-| Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
+| Service won't start: `Missing required setting …` or `Configure at least one app` | A required value in `/etc/lark-mcp/config.toml` is empty or missing. |
+| Service won't start: `unknown setting …` | A typo, or a general setting written below `[feishu]` or `[lark]`: move it above the first section. |
+| Service won't start: `isn't valid TOML` | Check the line the message names. Text values need quotes: `public_url = "https://…"`. |
+| Service won't start: `Failed to set up credentials` / `status=243/CREDENTIALS` | `/etc/lark-mcp/config.toml` is missing. Create it as in [step 4](#4-configure). On systemd older than 247, `LoadCredential=` isn't supported; use a newer distribution. |
+| Service won't start: `Issuer URL must be HTTPS` | `public_url` must start with `https://` (only `localhost` may use `http`). |
 | `env: 'node': No such file or directory` in `journalctl` | From source only: Node isn't at a system path. Install it from NodeSource (see [from source](#from-source)), not nvm. |
 | `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status` (see [step 3](#3-get-the-server)) and the [releases page](https://github.com/hxueh/lark-mcp/releases) (see [releasing](#releasing-a-new-version)). |
 | `update.sh`: `no assets match the file pattern` | The newest release has no executables: its build is still running, or failed. Check the *Actions* tab; see [releasing](#releasing-a-new-version). |
 | `Exec format error` | The executable is for a different processor. Run `update.sh` again, which picks the right one. |
 | Claude/ChatGPT says it can't connect | Open `https://mcp.example.com/` in a browser. If it doesn't load, check DNS, the firewall (ports 80/443), Caddy (`journalctl -u caddy`) and the service. |
-| Registration fails: `Redirect URI not allowed: <url>` | That client's callback URL isn't in `ALLOWED_REDIRECTS`. This can happen if Claude or ChatGPT change their callback URL. Add the exact URL from the message to `ALLOWED_REDIRECTS`, keeping the defaults, and restart. |
+| Registration fails: `Redirect URI not allowed: <url>` | That client's callback URL isn't in `allowed_redirects`. This can happen if Claude or ChatGPT change their callback URL. Add the exact URL from the message to `allowed_redirects`, keeping the defaults, and restart. |
 | `Finish signing in in the same browser where you started` | The sign-in was continued in a different browser, or with cookies blocked. Start again from Claude/ChatGPT and finish in the browser that opens. |
 | DNS or connection errors in the log right after installing | The unit blocks private networks. If your server's DNS resolver has a private address, use systemd-resolved (Ubuntu's default), or remove that range from `IPAddressDeny` in the unit. |
-| `Too many requests at once` / `commands running` | One person has more than the allowed number of requests or commands open. Wait, or raise `MAX_CONCURRENT_PER_USER`. |
-| `[files not kept]` / `[stopped: the command wrote more than …]` | A command wrote more files than `MAX_COMMAND_FILES_MB`, or the server is holding `MAX_DOWNLOADS_MB` of download links. Narrow the command, wait for links to expire, or raise the limit. |
-| Sign-in page: `Could not read the scopes enabled on the … app` | Either the App ID or Secret is wrong, or the app can't read its own settings. Check the credentials, or set `FEISHU_SCOPES` / `LARK_SCOPES`. |
+| `Too many requests at once` / `commands running` | One person has more than the allowed number of requests or commands open. Wait, or raise `max_concurrent_per_user`. |
+| `[files not kept]` / `[stopped: the command wrote more than …]` | A command wrote more files than `max_command_files_mb`, or the server is holding `max_downloads_mb` of download links. Narrow the command, wait for links to expire, or raise the limit. |
+| Sign-in page: `Could not read the scopes enabled on the … app` | Either the App ID or Secret is wrong, or the app can't read its own settings. Check the credentials, or set `scopes` under `[feishu]` / `[lark]`. |
 | Feishu/Lark shows error **20029** | The redirect URL isn't registered. Add `https://mcp.example.com/oauth/callback` to the app's security settings exactly, and publish. |
-| Feishu/Lark shows error **20027** | A requested scope isn't enabled on the app. Enable it, or remove it from `*_SCOPES`, and publish. |
+| Feishu/Lark shows error **20027** | A requested scope isn't enabled on the app. Enable it, or remove it from `scopes` in the settings file, and publish. |
 | Error **20010** / **20009**, or "no permission to use the app" | The user is outside the app's availability range (可用范围), or the app isn't published or installed in their organization. |
 | Users must reconnect every ~2 hours, and the log says `No refresh token issued` | Enable `offline_access` and **Refresh user_access_token** on the app, then publish a new version. Users then reconnect once. |
 | A command fails with **99991679** / `permission_violations` | The user's sign-in lacks the scope this API needs. Enable the scope on the app, publish, and have the user disconnect and reconnect so they approve it. |
 | The log says `Scopes not enabled on the app` | The commands that need those scopes won't work. Enable them on the app (see [step 1](#1-create-the-feishu--lark-app)), publish, and have users reconnect. |
 | `"…" isn't available here` | That command isn't on the list. See [changing the commands](#changing-the-commands). |
-| `[output truncated …]` | The command returned more than `MAX_OUTPUT_KB`. Ask for less, e.g. with `--jq`, paging or filters, or raise the limit. |
-| `[stopped after 120s]` | The command took too long. Narrow it or raise `COMMAND_TIMEOUT_SECONDS`, and the proxy timeout too. |
+| `[output truncated …]` | The command returned more than `max_output_kb`. Ask for less, e.g. with `--jq`, paging or filters, or raise the limit. |
+| `[stopped after 120s]` | The command took too long. Narrow it or raise `command_timeout_seconds`, and the proxy timeout too. |
 | File upload fails through nginx with `413` | Raise `client_max_body_size`. |
-| Everyone was signed out after a change | `SECRET_KEY` was changed, or the database was deleted. Users just sign in again. |
+| Everyone was signed out after a change | `secret_key` was changed, or the database was deleted. Users just sign in again. |
 
 ---
 
@@ -699,13 +711,13 @@ To try it on your own machine, put `http://localhost:8787/oauth/callback` in the
 ```bash
 git clone git@github.com:hxueh/lark-mcp.git && cd lark-mcp
 npm install
-cp .env.example .env     # set PUBLIC_URL=http://localhost:8787, a SECRET_KEY, and your app credentials
+cp config.example.toml config.toml     # set public_url = "http://localhost:8787", a secret_key, and your app credentials
 npm start
 ```
 
 Running this way leaves out the protections that come from the systemd unit (see [step 5](#5-run-it-as-a-service)). It's fine for trying the server yourself, but don't share it with other people this way.
 
-Connect an MCP client that supports OAuth, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector), to `http://localhost:8787/mcp`. Claude and ChatGPT connectors need a public HTTPS URL. For a quick test you can use a tunnel such as `cloudflared tunnel --url http://localhost:8787`. In that case, set `PUBLIC_URL` and the app's redirect URL to the tunnel address.
+Connect an MCP client that supports OAuth, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector), to `http://localhost:8787/mcp`. Claude and ChatGPT connectors need a public HTTPS URL. For a quick test you can use a tunnel such as `cloudflared tunnel --url http://localhost:8787`. In that case, set `public_url` and the app's redirect URL to the tunnel address.
 
 ---
 
@@ -714,7 +726,8 @@ Connect an MCP client that supports OAuth, e.g. [MCP Inspector](https://github.c
 ```
 src/
   index.js      HTTP server: OAuth endpoints, /mcp, /files downloads, cleanup timer
-  config.js     Reads settings from the environment
+  config.js     The settings, checked, with their defaults
+  settings.js   Finds and reads config.toml
   oauth.js      Authorization server for connectors; hands sign-in to Feishu/Lark
   upstream.js   Feishu/Lark OAuth: code exchange, token refresh, user info, scope discovery
   commands.js   The commands on offer, whether each reads, writes or deletes, and the scopes they need
@@ -732,10 +745,10 @@ deploy/
   update.sh          Installs or updates the executable from a release
 .github/workflows/
   build.yml          Builds and tests the executables; publishes releases for version tags
-.env.example         All settings, with comments
+config.example.toml  All settings, with comments
 ```
 
-**Dependencies:** [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) (MCP and OAuth server), `express`, `zod`, and [`@larksuite/cli`](https://github.com/larksuite/cli). SQLite comes built into Node.js. Building the executable also uses `esbuild` and `postject`.
+**Dependencies:** [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) (MCP and OAuth server), `express`, `zod`, [`smol-toml`](https://github.com/squirrelchat/smol-toml) (reads the settings file), and [`@larksuite/cli`](https://github.com/larksuite/cli). SQLite comes built into Node.js. Building the executable also uses `esbuild` and `postject`.
 
 ## License
 

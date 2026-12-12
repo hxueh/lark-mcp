@@ -101,7 +101,7 @@ export async function getUserAccessToken(userId) {
 async function fetchAppUserScopes(brand) {
   const app = config.brands[brand];
   const fail = (detail) => new UpstreamError(
-    `Could not read the scopes enabled on the ${app.label} app (${detail}). Set ${brand.toUpperCase()}_SCOPES in the settings file to list them yourself.`);
+    `Could not read the scopes enabled on the ${app.label} app (${detail}). Set scopes under [${brand}] in the settings file to list them yourself.`);
   const t = await fetch(new URL('/open-apis/auth/v3/tenant_access_token/internal', app.open), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -137,7 +137,7 @@ export async function loginScopes(brand) {
   }
   scopes = [...new Set(['offline_access', ...scopes])];
   if (scopes.length > 200) {
-    console.warn(`[${brand}] ${scopes.length} scopes enabled but Feishu/Lark allows 200 per login; set ${brand.toUpperCase()}_SCOPES to choose.`);
+    console.warn(`[${brand}] ${scopes.length} scopes enabled but Feishu/Lark allows 200 per login; set scopes under [${brand}] in the settings file to choose.`);
     scopes = scopes.slice(0, 200);
   }
   return scopes;

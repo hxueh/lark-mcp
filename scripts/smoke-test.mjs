@@ -16,15 +16,16 @@ const base = `http://127.0.0.1:${port}`;
 const exe = path.join(dir, 'lark-mcp');
 fs.copyFileSync(binary, exe);
 fs.chmodSync(exe, 0o755);
-// Settings come from a settings file, as on a server (there /etc/lark-mcp/lark-mcp.env).
-const configFile = path.join(dir, 'lark-mcp.env');
-fs.writeFileSync(configFile, [
-  `PUBLIC_URL=${base}`, `PORT=${port}`, `SECRET_KEY=${randomBytes(32).toString('hex')}`,
-  'FEISHU_APP_ID=cli_smoke_test', 'FEISHU_APP_SECRET=smoke-test', '',
+// Settings come from a config.toml, given to the server the way systemd does (LoadCredential=).
+const credentials = path.join(dir, 'credentials');
+fs.mkdirSync(credentials);
+fs.writeFileSync(path.join(credentials, 'config.toml'), [
+  `public_url = "${base}"`, `port = ${port}`, `secret_key = "${randomBytes(32).toString('hex')}"`,
+  '[feishu]', 'app_id = "cli_smoke_test"', 'app_secret = "smoke-test"', '',
 ].join('\n'));
 
 let log = '';
-const child = spawn(exe, [], { cwd: dir, env: { PATH: process.env.PATH, LARK_MCP_CONFIG: configFile } });
+const child = spawn(exe, [], { cwd: dir, env: { PATH: process.env.PATH, CREDENTIALS_DIRECTORY: credentials } });
 child.stdout.on('data', (d) => { log += d; });
 child.stderr.on('data', (d) => { log += d; });
 

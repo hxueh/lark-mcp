@@ -67,7 +67,7 @@ jobs:
           merge-multiple: true
       # The files a server needs besides the executable, so it can be set up without the source.
       - name: Add the deployment files
-        run: cp deploy/update.sh deploy/lark-mcp.service deploy/Caddyfile dist/ && cp .env.example dist/lark-mcp.env.example
+        run: cp deploy/update.sh deploy/lark-mcp.service deploy/Caddyfile dist/ && cp config.example.toml dist/
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
