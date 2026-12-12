@@ -1,10 +1,10 @@
 // The lark-cli commands this server offers. Everything else is refused.
 //
-// To add a command, add a line: [command, 'read' | 'write' | 'high-risk', short description, scopes it needs].
+// To add a command, add a line: [command, 'read' | 'write' | 'delete', short description, scopes it needs].
 // Each lark-cli domain (the command's first word) gets up to two tools: <domain>_read for 'read' commands,
-// and <domain>_write for 'write' and 'high-risk' commands.
-// 'high-risk' is what lark-cli calls high-risk-write: deleting, and changes that are hard to undo such as sharing,
-// restoring old versions or changing roles. lark-cli needs --yes for these, which <domain>_write adds for these only.
+// and <domain>_write for 'write' and 'delete' commands.
+// 'delete' is for what lark-cli calls high-risk-write (it needs --yes, which <domain>_write adds for these only).
+// lark-cli's other high-risk-write commands (sharing, restoring versions, changing roles…) are left out.
 // Commands are run as the signed-in user, so commands that only work as the app bot are left out.
 // Access levels and scopes come from lark-cli's own definitions (its shortcuts/ folder, or
 // `lark-cli schema <service.resource.method>` for API commands such as 'task tasks delete');
@@ -21,11 +21,10 @@ const LIST = [
   ['calendar +create', 'write', "create an event and invite people", ["calendar:calendar.event:create", "calendar:calendar.event:update"]],
   ['calendar +update', 'write', "change an event or its attendees", ["calendar:calendar.event:update"]],
   ['calendar +rsvp', 'write', "accept, decline or tentatively accept an event", ["calendar:calendar.event:reply"]],
-  ['calendar +delete', 'high-risk', "delete an event (recurring events need --apply-to)", ["calendar:calendar.event:read", "calendar:calendar.event:delete"]],
+  ['calendar +delete', 'delete', "delete an event (recurring events need --apply-to)", ["calendar:calendar.event:read", "calendar:calendar.event:delete"]],
   ['calendar +list-attendees', 'read', "an event's attendees", ["calendar:calendar.event:read"]],
   ['calendar +meeting', 'read', "video meeting info for events (meeting ID, notes)", ["calendar:calendar.event:read"]],
   ['calendar +join-event', 'write', "join an event from a share link or card", ["calendar:calendar.event:join"]],
-  ['calendar +transfer', 'high-risk', "hand the organizer role to someone else", ["calendar:calendar.event:transfer", "calendar:calendar.event:read"]],
 
   // im
   ['im +chat-search', 'read', "find group chats by name or member", ["im:chat:read"]],
@@ -38,7 +37,7 @@ const LIST = [
   ['im +messages-resources-download', 'read', "download images/files from a message", ["im:message:readonly"]],
   ['im +messages-send', 'write', "send a message to a chat or person", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
   ['im +messages-reply', 'write', "reply to a message", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
-  ['im messages delete', 'high-risk', "recall (unsend) a message: --message-id", ["im:message:recall", "im:message", "im:message:send_as_bot"]],
+  ['im messages delete', 'delete', "recall (unsend) a message: --message-id", ["im:message:recall", "im:message", "im:message:send_as_bot"]],
   ['im +chat-members-list', 'read', "members of a chat", ["im:chat.members:read"]],
   ['im +feed-group-list', 'read', "your chat list groups (tags)", ["im:feed_group_v1:read"]],
   ['im +feed-group-list-item', 'read', "chats in a chat list group", ["im:feed_group_v1:read", "im:chat:read"]],
@@ -79,7 +78,7 @@ const LIST = [
   ['drive +list-comments', 'read', "list comments on a document", ["docs:document.comment:read", "wiki:node:retrieve"]],
   ['drive +upload', 'write', "upload a file to Drive", ["drive:file:upload", "drive:drive.metadata:readonly"]],
   ['drive +add-comment', 'write', "comment on a document", ["drive:drive.metadata:readonly", "docx:document:readonly", "docs:document.comment:create", "docs:document.comment:write_only"]],
-  ['drive +delete', 'high-risk', "delete a file or folder (it goes to the trash)", ["space:document:delete", "drive:drive.metadata:readonly"]],
+  ['drive +delete', 'delete', "delete a file or folder (it goes to the trash)", ["space:document:delete", "drive:drive.metadata:readonly"]],
   ['drive +batch-query-comments', 'read', "get comments by ID", ["docs:document.comment:read", "wiki:node:read"]],
   ['drive +cover', 'read', "list or download cover presets for a file", ["drive:file:download"]],
   ['drive +export-download', 'read', "download a finished export by file token", ["docs:document:export"]],
@@ -110,12 +109,6 @@ const LIST = [
   ['drive +update-reply', 'write', "edit a comment reply", ["docs:document.comment:write_only", "wiki:node:read"]],
   ['drive +update-title', 'write', "rename a file, folder, document or wiki page", ["drive:file:upload"]],
   ['drive +version-revert', 'write', "restore a file to an earlier version", ["drive:file:upload"]],
-  ['drive +delete-reply', 'high-risk', "delete a comment reply", ["docs:document.comment:write_only", "wiki:node:read"]],
-  ['drive +member-add', 'high-risk', "share a file: add a collaborator", ["docs:permission.member:create"]],
-  ['drive +member-remove', 'high-risk', "stop sharing a file with someone", ["docs:permission.member:delete"]],
-  // lark-cli calls this 'write', but with --delete-remote (and --yes) it deletes Drive files, so it is asked about as high-risk.
-  ['drive +push', 'high-risk', "upload files into a Drive folder (--delete-remote also deletes Drive files not uploaded)", ["drive:drive.metadata:readonly", "drive:file:upload", "space:folder:create"]],
-  ['drive +version-delete', 'high-risk', "delete a version of a file", ["drive:file:upload"]],
 
   // whiteboard (to add a new whiteboard to a document, use docs +create / docs +update with a <whiteboard> block)
   ['whiteboard +export', 'read', "export a whiteboard as an image, SVG, Mermaid/PlantUML source or raw nodes", ["board:whiteboard:node:read"]],
@@ -126,15 +119,13 @@ const LIST = [
   ['wiki +node-list', 'read', "list pages in a wiki space", ["wiki:node:retrieve"]],
   ['wiki +node-get', 'read', "look up a wiki page", ["wiki:node:retrieve"]],
   ['wiki +node-create', 'write', "create a wiki page", ["wiki:node:create", "wiki:node:read", "wiki:space:read"]],
-  ['wiki +node-delete', 'high-risk', "delete a wiki page (and its children, by default)", ["wiki:node:create", "wiki:node:retrieve"]],
+  ['wiki +node-delete', 'delete', "delete a wiki page (and its children, by default)", ["wiki:node:create", "wiki:node:retrieve"]],
   ['wiki +member-list', 'read', "members of a wiki space", ["wiki:member:retrieve"]],
   ['wiki +member-add', 'write', "add a member to a wiki space", ["wiki:member:create"]],
   ['wiki +member-remove', 'write', "remove a member from a wiki space", ["wiki:member:update"]],
   ['wiki +move', 'write', "move a wiki page, or move a Drive document into the wiki", ["wiki:node:move", "wiki:node:read", "wiki:space:read"]],
   ['wiki +move-to-drive', 'write', "move a wiki page to a Drive folder", ["space:document:move", "wiki:space:read"]],
   ['wiki +space-create', 'write', "create a wiki space", ["wiki:space:write_only"]],
-  ['wiki +delete-space', 'high-risk', "delete a whole wiki space", ["wiki:space:write_only", "wiki:space:read"]],
-  ['wiki +node-copy', 'high-risk', "copy a wiki page", ["wiki:node:copy"]],
 
   // sheets
   ['sheets +workbook-info', 'read', "list the sheets in a spreadsheet", ["sheets:spreadsheet:read"]],
@@ -144,8 +135,8 @@ const LIST = [
   ['sheets +cells-search', 'read', "find cells", ["sheets:spreadsheet:read"]],
   ['sheets +cells-set', 'write', "write cells", ["sheets:spreadsheet:write_only"]],
   ['sheets +workbook-create', 'write', "create a spreadsheet", ["sheets:spreadsheet:create", "sheets:spreadsheet:write_only"]],
-  ['sheets +cells-clear', 'high-risk', "clear cell contents and/or formats in a range", ["sheets:spreadsheet:write_only"]],
-  ['sheets +sheet-delete', 'high-risk', "delete a sheet (tab) from a spreadsheet", ["sheets:spreadsheet:write_only"]],
+  ['sheets +cells-clear', 'delete', "clear cell contents and/or formats in a range", ["sheets:spreadsheet:write_only"]],
+  ['sheets +sheet-delete', 'delete', "delete a sheet (tab) from a spreadsheet", ["sheets:spreadsheet:write_only"]],
   ['sheets +changeset-get', 'read', "the edits between two versions", ["sheets:spreadsheet:read"]],
   ['sheets +chart-list', 'read', "charts on a sheet", ["sheets:spreadsheet:read"]],
   ['sheets +cond-format-list', 'read', "conditional format rules on a sheet", ["sheets:spreadsheet:read"]],
@@ -215,18 +206,6 @@ const LIST = [
   ['sheets +styles-put', 'write', "apply styles, merges, sizes and freezes in one go", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
   ['sheets +table-put', 'write', "write a typed table (columns and rows)", ["sheets:spreadsheet:read", "sheets:spreadsheet:write_only"]],
   ['sheets +workbook-import', 'write', "import an xlsx/xls/csv file as a new spreadsheet", ["docs:document.media:upload", "docs:document:import"]],
-  ['sheets +batch-update', 'high-risk', "run several write commands in one request (no rollback)", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +cells-batch-clear', 'high-risk', "clear many ranges at once", ["sheets:spreadsheet:write_only"]],
-  ['sheets +chart-delete', 'high-risk', "delete a chart", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +cond-format-delete', 'high-risk', "delete a conditional format rule", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +dim-delete', 'high-risk', "delete rows or columns", ["sheets:spreadsheet:write_only"]],
-  ['sheets +dropdown-delete', 'high-risk', "remove dropdowns from ranges", ["sheets:spreadsheet:write_only"]],
-  ['sheets +filter-delete', 'high-risk', "remove a sheet's filter", ["sheets:spreadsheet:write_only"]],
-  ['sheets +filter-view-delete', 'high-risk', "delete a filter view", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +float-image-delete', 'high-risk', "delete a floating image", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +history-revert', 'high-risk', "restore a spreadsheet to an earlier version", ["sheets:spreadsheet:write_only"]],
-  ['sheets +pivot-delete', 'high-risk', "delete a pivot table", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
-  ['sheets +sparkline-delete', 'high-risk', "delete sparklines", ["sheets:spreadsheet:write_only", "sheets:spreadsheet:read"]],
 
   // base
   ['base +base-get', 'read', "look up a base", ["base:app:read"]],
@@ -237,9 +216,9 @@ const LIST = [
   ['base +record-get', 'read', "get records by ID", ["base:record:read"]],
   ['base +record-batch-create', 'write', "add records", ["base:record:create"]],
   ['base +record-batch-update', 'write', "update records", ["base:record:update"]],
-  ['base +record-delete', 'high-risk', "delete records", ["base:record:delete"]],
-  ['base +field-delete', 'high-risk', "delete a field (column)", ["base:field:delete"]],
-  ['base +table-delete', 'high-risk', "delete a table", ["base:table:delete"]],
+  ['base +record-delete', 'delete', "delete records", ["base:record:delete"]],
+  ['base +field-delete', 'delete', "delete a field (column)", ["base:field:delete"]],
+  ['base +table-delete', 'delete', "delete a table", ["base:table:delete"]],
   ['base +app-block-get', 'read', "a BaseApp page block", ["base:appmode_block:read"]],
   ['base +app-block-get-data', 'read', "computed data for a BaseApp chart block", ["base:appmode_block:read"]],
   ['base +app-block-list', 'read', "blocks on a BaseApp page", ["base:appmode_block:read"]],
@@ -331,21 +310,6 @@ const LIST = [
   ['base +workflow-update', 'write', "replace a workflow's title and/or steps", ["base:workflow:update"]],
   ['base +workspace-create', 'write', "create a workspace", ["base:workspace:create"]],
   ['base +workspace-move-in', 'write', "move a base or BaseApp into a workspace", ["base:workspace:update"]],
-  ['base +advperm-disable', 'high-risk', "turn off advanced permissions for a base", ["base:app:update"]],
-  ['base +app-page-delete', 'high-risk', "delete a BaseApp page", ["base:appmode_page:delete"]],
-  ['base +base-block-delete', 'high-risk', "delete a block from a base", ["base:block:delete"]],
-  ['base +dashboard-block-delete', 'high-risk', "delete a dashboard block", ["base:dashboard:delete"]],
-  ['base +dashboard-delete', 'high-risk', "delete a dashboard", ["base:dashboard:delete"]],
-  ['base +field-extension-update', 'high-risk', "install, change or clear a field extension", ["base:field:update"]],
-  ['base +field-extension-update-cells', 'high-risk', "run a field extension over cells", ["base:record:update"]],
-  ['base +field-update', 'high-risk', "change a field (type changes can rewrite its data)", ["base:field:update"]],
-  ['base +form-delete', 'high-risk', "delete a form", ["base:form:delete"]],
-  ['base +form-questions-delete', 'high-risk', "delete questions from a form", ["base:form:update"]],
-  ['base +form-submit', 'high-risk', "fill in and submit a form", ["base:form:update", "docs:document.media:upload"]],
-  ['base +record-remove-attachment', 'high-risk', "remove files from a record's attachment cell", ["base:record:update", "base:field:read"]],
-  ['base +role-delete', 'high-risk', "delete a custom role", ["base:role:delete"]],
-  ['base +role-update', 'high-risk', "change a role's permissions", ["base:role:update"]],
-  ['base +view-delete', 'high-risk', "delete a view", ["base:view:write_only"]],
 
   // task
   ['task +get-my-tasks', 'read', "tasks assigned to you", ["task:task:read"]],
@@ -355,7 +319,7 @@ const LIST = [
   ['task +complete', 'write', "mark a task done", ["task:task:write"]],
   ['task +comment', 'write', "comment on a task", ["task:comment:write"]],
   ['task +assign', 'write', "assign or unassign people", ["task:task:write"]],
-  ['task tasks delete', 'high-risk', "delete a task: --task-guid", ["task:task:delete", "task:task:write"]],
+  ['task tasks delete', 'delete', "delete a task: --task-guid", ["task:task:delete", "task:task:write"]],
   ['task +get-related-tasks', 'read', "tasks related to you", ["task:task:read"]],
   ['task +tasklist-search', 'read', "search tasklists", ["task:tasklist:read"]],
   ['task +followers', 'write', "add or remove task followers", ["task:task:write"]],
@@ -423,7 +387,7 @@ export const COMMANDS = new Map(LIST.map(([name, access, summary, scopes]) => [n
 export const NEEDED_SCOPES = new Set(LIST.flatMap(([, , , scopes]) => scopes).filter((s) => !s.includes('as_bot')));
 
 // The commands grouped into tools: [{ domain, kind: 'read' | 'write', commands: [{ name, sub, access, summary }] }],
-// in list order. 'high-risk' commands go in the domain's 'write' tool.
+// in list order. 'delete' commands go in the domain's 'write' tool.
 // `sub` is the command without its domain ('+agenda' for 'calendar +agenda'); the tools take that.
 export function toolGroups() {
   const groups = new Map();
