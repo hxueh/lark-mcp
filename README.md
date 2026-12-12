@@ -198,12 +198,13 @@ gh auth login --with-token          # paste the GitHub token, then press Ctrl-D
 
 # 2. Download the server
 mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
-gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern env.example
+gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern lark-mcp.env.example
 sh update.sh
 
-# 3. Settings: PUBLIC_URL, SECRET_KEY (from: openssl rand -hex 32), and your app's ID and secret
-cp env.example .env && nano .env
-chown root:root .env && chmod 600 .env
+# 3. Settings, in /etc/lark-mcp: PUBLIC_URL, SECRET_KEY (from: openssl rand -hex 32), and your app's ID and secret
+install -d -m 700 /etc/lark-mcp
+install -m 600 lark-mcp.env.example /etc/lark-mcp/lark-mcp.env
+nano /etc/lark-mcp/lark-mcp.env
 
 # 4. Start it
 cp lark-mcp.service /etc/systemd/system/
@@ -306,7 +307,7 @@ Then download the setup files and the executable into `/opt/lark-mcp`:
 
 ```bash
 sudo mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
-sudo gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern env.example
+sudo gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern lark-mcp.env.example
 sudo sh update.sh
 ```
 
@@ -337,15 +338,18 @@ cd /opt/lark-mcp
 sudo npm ci --omit=dev
 ```
 
-`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform. In the steps below, the setup files are in `deploy/` (and `.env.example` is in the top folder), and in the service file you swap the `ExecStart=` line for the one in its comment.
+`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform. In the steps below, the setup files are in `deploy/`, `lark-mcp.env.example` is `.env.example` in the top folder, and in the service file you swap the `ExecStart=` line for the one in its comment.
 
 ### 4. Configure
 
+The settings live in **`/etc/lark-mcp/lark-mcp.env`**, in a folder of their own that only root can open. The file holds the app secrets. systemd reads it as root when it starts the service, so the service account itself doesn't need to read it, and can't.
+
 ```bash
 cd /opt/lark-mcp
-sudo cp env.example .env      # from source: sudo cp .env.example .env
+sudo install -d -m 700 /etc/lark-mcp
+sudo install -m 600 lark-mcp.env.example /etc/lark-mcp/lark-mcp.env     # from source: .env.example
 openssl rand -hex 32          # copy the output into SECRET_KEY
-sudo nano .env
+sudo nano /etc/lark-mcp/lark-mcp.env
 ```
 
 Fill in at least the following. Leave a brand's lines empty to turn it off.
@@ -361,12 +365,7 @@ LARK_APP_ID=cli_yyyyyyyyyyyy
 LARK_APP_SECRET=yyyyyyyyyyyyyyyy
 ```
 
-Then lock the file down. It contains the app secrets. systemd reads it as root when it starts the service, so the service account itself doesn't need to read it, and can't.
-
-```bash
-sudo chown root:root .env
-sudo chmod 600 .env
-```
+`install -m 600` has already made the file readable by root only. If you created it another way, run `sudo chown root:root /etc/lark-mcp/lark-mcp.env && sudo chmod 600 /etc/lark-mcp/lark-mcp.env`.
 
 See the [configuration reference](#configuration-reference) for all settings.
 
@@ -454,7 +453,9 @@ Each person who uses the connector signs in with their own account.
 
 ## Configuration reference
 
-All settings are environment variables, read from `/opt/lark-mcp/.env`. Restart the service after changing any of them: `sudo systemctl restart lark-mcp`.
+All settings are environment variables, kept in **`/etc/lark-mcp/lark-mcp.env`** (one `NAME=value` per line). Edit it with `sudo nano /etc/lark-mcp/lark-mcp.env`, then restart the service: `sudo systemctl restart lark-mcp`.
+
+The systemd unit passes the file to the service. When you start the executable by hand, it reads the same file itself, if it can; to use another file, set `LARK_MCP_CONFIG=/path/to/file`. Only `npm start`, for [running locally](#running-locally), reads `.env` in the source folder instead.
 
 ### Required
 
@@ -517,6 +518,21 @@ sudo sh /opt/lark-mcp/update.sh
 
 It downloads the executable, checks it, replaces the old one and restarts the service. To install a particular release, or go back to an earlier one, name it: `sudo sh /opt/lark-mcp/update.sh v1.0.0`. Read the release notes first: if `lark-mcp.service` changed, download it again and copy it to `/etc/systemd/system/` as in [step 5](#5-run-it-as-a-service), then run `sudo systemctl daemon-reload`.
 
+#### Moving the settings from v1.0.0
+
+Up to v1.0.0 the settings were in `/opt/lark-mcp/.env`. Later releases read them from `/etc/lark-mcp/lark-mcp.env`, and their service file points there. To move a v1.0.0 server, as root:
+
+```bash
+cd /opt/lark-mcp
+gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --clobber
+install -d -m 700 /etc/lark-mcp
+mv .env /etc/lark-mcp/lark-mcp.env && chmod 600 /etc/lark-mcp/lark-mcp.env
+cp lark-mcp.service /etc/systemd/system/ && systemctl daemon-reload
+sh update.sh
+```
+
+Nothing else changes: the data in `/var/lib/lark-mcp` stays, and nobody has to sign in again.
+
 Each release includes the lark-cli version from `package-lock.json`. To update lark-cli, update it in the repository (`npm update @larksuite/cli`) and make a new release.
 
 **From source:**
@@ -553,7 +569,7 @@ Servers install from GitHub releases, so a change reaches them only once it is m
 |---|---|
 | `lark-mcp-linux-x64`, `lark-mcp-linux-arm64` | The executables, for x86-64 and ARM64 servers |
 | `lark-mcp-linux-x64.sha256`, `lark-mcp-linux-arm64.sha256` | Their checksums, which `update.sh` checks |
-| `update.sh`, `lark-mcp.service`, `Caddyfile`, `env.example` | The setup files used in [deployment](#deployment-at-a-glance) |
+| `update.sh`, `lark-mcp.service`, `Caddyfile`, `lark-mcp.env.example` | The setup files used in [deployment](#deployment-at-a-glance) |
 
 If the build fails, the release has no executables and servers can't install it. Fix the problem on `main`, delete the release and its tag on GitHub, and release again.
 
@@ -591,7 +607,7 @@ Users can also revoke the app themselves from their Feishu/Lark account settings
 
 ### Backups
 
-Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens can't be decrypted without `SECRET_KEY`. Losing the database only means everyone signs in again.
+Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` together. The stored tokens can't be decrypted without `SECRET_KEY`. Losing the database only means everyone signs in again.
 
 ### Changing the domain
 
@@ -608,7 +624,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 **Secrets at rest**
 - Feishu/Lark user tokens are encrypted with AES-256-GCM, using a key derived from `SECRET_KEY`.
 - Codes and tokens this server issues to connectors are stored only as SHA-256 hashes.
-- App secrets stay in `.env`, which only root can read. systemd passes the settings to the service when it starts.
+- App secrets stay in `/etc/lark-mcp/lark-mcp.env`, in a folder only root can open. systemd passes the settings to the service when it starts.
 
 **Isolation between users and from the server**
 - Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards. Its own temporary files go into that call's private folder.
@@ -619,7 +635,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
   - the server makes sure `~/files` can't exist in the service account's home;
   - the server refuses arguments that point at those places.
   
-  As a result, one user can't read another user's files, the database or `.env`.
+  As a result, one user can't read another user's files, the database or the settings file.
 - The systemd unit blocks connections to private networks and cloud metadata services. Commands that fetch a URL therefore can't reach anything only the server can see. lark-cli also has its own check for this.
 - The systemd unit also makes the system read-only except for the data directory, hides home directories, blocks privilege escalation, and caps memory and the number of processes.
 
@@ -652,7 +668,8 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Service won't start: `Missing required setting …` | A required value in `.env` is empty. |
+| Service won't start: `Missing required setting …` | A required value in `/etc/lark-mcp/lark-mcp.env` is empty. |
+| Service won't start: `Failed to load environment files` | `/etc/lark-mcp/lark-mcp.env` is missing. Create it as in [step 4](#4-configure). If you set up v1.0.0, see [moving the settings](#moving-the-settings-from-v100). |
 | Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
 | `env: 'node': No such file or directory` in `journalctl` | From source only: Node isn't at a system path. Install it from NodeSource (see [from source](#from-source)), not nvm. |
 | `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status` (see [step 3](#3-get-the-server)) and the [releases page](https://github.com/hxueh/lark-mcp/releases) (see [releasing](#releasing-a-new-version)). |

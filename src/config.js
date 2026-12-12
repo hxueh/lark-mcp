@@ -1,20 +1,26 @@
-// All settings come from environment variables (see .env.example).
+// All settings come from environment variables (see .env.example). On a server they live in
+// /etc/lark-mcp/lark-mcp.env, which systemd passes in (EnvironmentFile=).
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractLarkCli, isSea } from './runtime.js';
 
-// The single-file build reads a .env next to it, like `npm start` does (settings already set win).
-// Under systemd the file is root-only and EnvironmentFile= passes the settings in instead.
-if (isSea) {
-  try { process.loadEnvFile(path.join(path.dirname(process.execPath), '.env')); } catch { /* none, or not readable */ }
+// The settings file. systemd passes it in; the executable also reads it itself when started by hand
+// (settings already in the environment win). LARK_MCP_CONFIG names another file.
+// `npm start` reads .env in the source folder instead, for trying the server locally.
+export const CONFIG_FILE = process.env.LARK_MCP_CONFIG || '/etc/lark-mcp/lark-mcp.env';
+if (process.env.LARK_MCP_CONFIG) {
+  process.loadEnvFile(CONFIG_FILE); // named on purpose, so it must be there
+} else if (isSea) {
+  // Root-only under systemd, which has already passed the settings in.
+  try { process.loadEnvFile(CONFIG_FILE); } catch { /* none, or not readable */ }
 }
 
 const env = process.env;
 
 function required(name) {
   const v = env[name];
-  if (!v) throw new Error(`Missing required setting ${name} (see .env.example)`);
+  if (!v) throw new Error(`Missing required setting ${name}: set it in ${CONFIG_FILE} (see .env.example)`);
   return v;
 }
 
@@ -45,7 +51,7 @@ for (const [brand, ep] of Object.entries(BRAND_ENDPOINTS)) {
   };
 }
 if (Object.keys(brands).length === 0) {
-  throw new Error('Configure at least one app: FEISHU_APP_ID/FEISHU_APP_SECRET and/or LARK_APP_ID/LARK_APP_SECRET');
+  throw new Error(`Configure at least one app in ${CONFIG_FILE}: FEISHU_APP_ID/FEISHU_APP_SECRET and/or LARK_APP_ID/LARK_APP_SECRET`);
 }
 
 const publicUrl = new URL(required('PUBLIC_URL'));

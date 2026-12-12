@@ -101,7 +101,7 @@ export async function getUserAccessToken(userId) {
 async function fetchAppUserScopes(brand) {
   const app = config.brands[brand];
   const fail = (detail) => new UpstreamError(
-    `Could not read the scopes enabled on the ${app.label} app (${detail}). Set ${brand.toUpperCase()}_SCOPES in .env to list them yourself.`);
+    `Could not read the scopes enabled on the ${app.label} app (${detail}). Set ${brand.toUpperCase()}_SCOPES in the settings file to list them yourself.`);
   const t = await fetch(new URL('/open-apis/auth/v3/tenant_access_token/internal', app.open), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },

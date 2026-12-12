@@ -16,14 +16,15 @@ const base = `http://127.0.0.1:${port}`;
 const exe = path.join(dir, 'lark-mcp');
 fs.copyFileSync(binary, exe);
 fs.chmodSync(exe, 0o755);
-// Settings come from a .env beside the executable, as they would when run by hand.
-fs.writeFileSync(path.join(dir, '.env'), [
+// Settings come from a settings file, as on a server (there /etc/lark-mcp/lark-mcp.env).
+const configFile = path.join(dir, 'lark-mcp.env');
+fs.writeFileSync(configFile, [
   `PUBLIC_URL=${base}`, `PORT=${port}`, `SECRET_KEY=${randomBytes(32).toString('hex')}`,
   'FEISHU_APP_ID=cli_smoke_test', 'FEISHU_APP_SECRET=smoke-test', '',
 ].join('\n'));
 
 let log = '';
-const child = spawn(exe, [], { cwd: dir, env: { PATH: process.env.PATH } });
+const child = spawn(exe, [], { cwd: dir, env: { PATH: process.env.PATH, LARK_MCP_CONFIG: configFile } });
 child.stdout.on('data', (d) => { log += d; });
 child.stderr.on('data', (d) => { log += d; });
 

@@ -28,6 +28,13 @@ install -m 0755 -o root -g root "$TMP/$NAME" "$DIR/lark-mcp.new"
 mv -f "$DIR/lark-mcp.new" "$DIR/lark-mcp"
 echo "Installed $NAME ${1:-(newest release)} in $DIR/lark-mcp"
 
+# Settings moved from /opt/lark-mcp/.env to /etc/lark-mcp/lark-mcp.env after v1.0.0.
+if [ -f "$DIR/.env" ] && [ ! -f /etc/lark-mcp/lark-mcp.env ]; then
+  echo "Note: settings now live in /etc/lark-mcp/lark-mcp.env. Move them, and install the new service file:" >&2
+  echo "  install -d -m 700 /etc/lark-mcp && mv $DIR/.env /etc/lark-mcp/lark-mcp.env && chmod 600 /etc/lark-mcp/lark-mcp.env" >&2
+  echo "  gh release download --repo $REPO --pattern lark-mcp.service --dir $DIR --clobber && cp $DIR/lark-mcp.service /etc/systemd/system/ && systemctl daemon-reload" >&2
+fi
+
 if systemctl is-enabled --quiet lark-mcp 2>/dev/null; then
   systemctl restart lark-mcp
   echo "Restarted lark-mcp"
