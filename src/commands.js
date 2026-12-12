@@ -1,8 +1,9 @@
 // The lark-cli commands this server offers. Everything else is refused.
 //
 // To add a command, add a line: [command, 'read' | 'write' | 'delete', short description, scopes it needs].
-// 'read' commands are offered in lark_read, 'write' commands in lark_run, 'delete' commands in lark_delete.
-// 'delete' is for what lark-cli calls high-risk-write (it needs --yes, which lark_delete adds).
+// Each lark-cli domain (the command's first word) gets up to two tools: <domain>_read for 'read' commands,
+// and <domain>_write for 'write' and 'delete' commands.
+// 'delete' is for what lark-cli calls high-risk-write (it needs --yes, which <domain>_write adds for these only).
 // Access levels and scopes come from lark-cli's own definitions (its shortcuts/ folder, or
 // `lark-cli schema <service.resource.method>` for API commands such as 'task tasks delete');
 // keep them in step with lark-cli.
@@ -123,13 +124,41 @@ const LIST = [
   ['note +transcript', 'read', "get a meeting transcript", ["vc:note:read"]],
 ];
 
+// How each domain is named in tool titles. A domain missing here is shown by its lark-cli name.
+export const DOMAIN_LABELS = {
+  calendar: 'Calendar',
+  im: 'Messages',
+  docs: 'Docs',
+  drive: 'Drive',
+  whiteboard: 'Whiteboards',
+  wiki: 'Wiki',
+  sheets: 'Sheets',
+  base: 'Base',
+  task: 'Tasks',
+  mail: 'Mail',
+  contact: 'People',
+  minutes: 'Minutes',
+  vc: 'Meetings',
+  note: 'Meeting notes',
+};
+
 export const COMMANDS = new Map(LIST.map(([name, access, summary, scopes]) => [name, { access, summary, scopes }]));
 
 // User scopes the commands above need (asked for at sign-in, if the app has them enabled).
 // Scopes for sending as the bot are left out: users sign in as themselves.
 export const NEEDED_SCOPES = new Set(LIST.flatMap(([, , , scopes]) => scopes).filter((s) => !s.includes('as_bot')));
 
-// "  calendar +agenda — your agenda (today by default)" lines, for tool descriptions.
-export function commandList(access) {
-  return LIST.filter(([, a]) => !access || a === access).map(([name, , summary]) => `  ${name} — ${summary}`).join('\n');
+// The commands grouped into tools: [{ domain, kind: 'read' | 'write', commands: [{ name, sub, access, summary }] }],
+// in list order. 'delete' commands go in the domain's 'write' tool.
+// `sub` is the command without its domain ('+agenda' for 'calendar +agenda'); the tools take that.
+export function toolGroups() {
+  const groups = new Map();
+  for (const [name, access, summary] of LIST) {
+    const [domain, ...rest] = name.split(' ');
+    const kind = access === 'read' ? 'read' : 'write';
+    const key = `${domain}_${kind}`;
+    if (!groups.has(key)) groups.set(key, { domain, kind, commands: [] });
+    groups.get(key).commands.push({ name, sub: rest.join(' '), access, summary });
+  }
+  return [...groups.values()];
 }
