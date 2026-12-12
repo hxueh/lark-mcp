@@ -518,21 +518,6 @@ sudo sh /opt/lark-mcp/update.sh
 
 It downloads the executable, checks it, replaces the old one and restarts the service. To install a particular release, or go back to an earlier one, name it: `sudo sh /opt/lark-mcp/update.sh v1.0.0`. Read the release notes first: if `lark-mcp.service` changed, download it again and copy it to `/etc/systemd/system/` as in [step 5](#5-run-it-as-a-service), then run `sudo systemctl daemon-reload`.
 
-#### Moving the settings from v1.0.0
-
-Up to v1.0.0 the settings were in `/opt/lark-mcp/.env`. Later releases read them from `/etc/lark-mcp/lark-mcp.env`, and their service file points there. To move a v1.0.0 server, as root:
-
-```bash
-cd /opt/lark-mcp
-gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --clobber
-install -d -m 700 /etc/lark-mcp
-mv .env /etc/lark-mcp/lark-mcp.env && chmod 600 /etc/lark-mcp/lark-mcp.env
-cp lark-mcp.service /etc/systemd/system/ && systemctl daemon-reload
-sh update.sh
-```
-
-Nothing else changes: the data in `/var/lib/lark-mcp` stays, and nobody has to sign in again.
-
 Each release includes the lark-cli version from `package-lock.json`. To update lark-cli, update it in the repository (`npm update @larksuite/cli`) and make a new release.
 
 **From source:**
@@ -669,7 +654,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/lark-mcp.env` togethe
 | Symptom | Likely cause and fix |
 |---|---|
 | Service won't start: `Missing required setting …` | A required value in `/etc/lark-mcp/lark-mcp.env` is empty. |
-| Service won't start: `Failed to load environment files` | `/etc/lark-mcp/lark-mcp.env` is missing. Create it as in [step 4](#4-configure). If you set up v1.0.0, see [moving the settings](#moving-the-settings-from-v100). |
+| Service won't start: `Failed to load environment files` | `/etc/lark-mcp/lark-mcp.env` is missing. Create it as in [step 4](#4-configure). |
 | Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
 | `env: 'node': No such file or directory` in `journalctl` | From source only: Node isn't at a system path. Install it from NodeSource (see [from source](#from-source)), not nvm. |
 | `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status` (see [step 3](#3-get-the-server)) and the [releases page](https://github.com/hxueh/lark-mcp/releases) (see [releasing](#releasing-a-new-version)). |
