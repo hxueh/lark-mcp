@@ -188,7 +188,7 @@ The steps use `mcp.example.com` as the domain; replace it with yours everywhere.
 
 You don't compile anything on the server. GitHub Actions builds one executable per release, and the server downloads it. This is the whole deployment on a Debian/Ubuntu server, as root (`sudo -i`). Each step is explained in detail below.
 
-**Before you start:** a Feishu and/or Lark app ([step 1](#1-create-the-feishu--lark-app)), a domain pointing at the server, and a GitHub token that can read this repository ([step 3](#3-get-the-server)).
+**Before you start:** a Feishu and/or Lark app ([step 1](#1-create-the-feishu--lark-app)), a domain pointing at the server, a GitHub token that can read this repository ([step 3](#3-get-the-server)), and at least one [release](https://github.com/hxueh/lark-mcp/releases) with its files. If there is none yet, publish one first: see [releasing](#releasing-a-new-version).
 
 ```bash
 # 1. Tools, and a user for the service
@@ -219,7 +219,7 @@ Then add `https://YOUR.DOMAIN/mcp` as a custom connector in Claude or ChatGPT ([
 
 **To update later:** `sudo sh /opt/lark-mcp/update.sh`. It downloads the newest release, checks it and restarts the service. See [updating](#updating).
 
-**To publish a new version** (for whoever maintains this repository): push a tag such as `v1.1.0`. See [releasing](#releasing-a-new-version).
+**To publish a new version** (for whoever maintains this repository): create a release with a new version tag, such as `v1.1.0`, on GitHub's website or with `git push`. CI builds it and attaches the files. See [releasing](#releasing-a-new-version).
 
 ### 1. Create the Feishu / Lark app
 
@@ -530,16 +530,36 @@ sudo systemctl restart lark-mcp
 
 ### Releasing a new version
 
-The workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the executables for every pull request and every push to `main`, and starts each one to check that it works (the ARM64 one under emulation). The results can be downloaded from the run's page for 14 days.
+Servers install from GitHub releases, so a change reaches them only once it is merged into `main` **and** released. The workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) does the building; you only choose a version number and start it.
 
-To publish a release that servers can download, push a version tag:
+**1. Pick the version.** Use `vMAJOR.MINOR.PATCH`, one higher than the [latest release](https://github.com/hxueh/lark-mcp/releases): the first release is `v1.0.0`. Raise the last number for fixes, the middle one for new features, and the first one when servers must change something by hand to upgrade (say so in the release notes, e.g. "copy the new `lark-mcp.service`").
 
-```bash
-git tag v1.1.0
-git push origin v1.1.0
-```
+**2. Start the release**, in either of these ways:
 
-The workflow then creates the GitHub release with both executables, their `.sha256` files, and the setup files (`update.sh`, `lark-mcp.service`, `Caddyfile`, `env.example`). You can also create the release on GitHub's website with a new tag; the workflow adds the files to it.
+- **On GitHub's website:** open *Releases → Draft a new release*. Under *Choose a tag*, type the new version (e.g. `v1.0.0`) and choose *Create new tag on publish*. Leave the target as `main`, click *Generate release notes*, and then *Publish release*.
+- **From a clone of the repository** with push access:
+
+  ```bash
+  git checkout main && git pull
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+
+**3. Wait for the build** (a few minutes). Follow it under the repository's *Actions* tab, in the *Build* run for that tag. It builds both executables, starts each one to check that it works (the ARM64 one under emulation), and only then adds the files to the release. If you created the release on the website, the files appear in it at the end; otherwise the workflow creates the release.
+
+**4. Check the release.** It should have these files:
+
+| File | What it is |
+|---|---|
+| `lark-mcp-linux-x64`, `lark-mcp-linux-arm64` | The executables, for x86-64 and ARM64 servers |
+| `lark-mcp-linux-x64.sha256`, `lark-mcp-linux-arm64.sha256` | Their checksums, which `update.sh` checks |
+| `update.sh`, `lark-mcp.service`, `Caddyfile`, `env.example` | The setup files used in [deployment](#deployment-at-a-glance) |
+
+If the build fails, the release has no executables and servers can't install it. Fix the problem on `main`, delete the release and its tag on GitHub, and release again.
+
+**5. Update the servers:** on each one, `sudo sh /opt/lark-mcp/update.sh` (see [updating](#updating)).
+
+The same workflow also runs for every pull request and push to `main`, without releasing anything, so a broken build shows up before it is merged. Those builds can be downloaded from the run's page for 14 days, for testing.
 
 To build an executable yourself, on Linux: `npm ci`, then `npm run build` (or `npm run build -- --arch arm64`). It is written to `dist/`. `npm run smoke-test dist/lark-mcp-linux-x64` checks that it starts.
 
@@ -635,7 +655,8 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 | Service won't start: `Missing required setting …` | A required value in `.env` is empty. |
 | Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
 | `env: 'node': No such file or directory` in `journalctl` | From source only: Node isn't at a system path. Install it from NodeSource (see [from source](#from-source)), not nvm. |
-| `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status`, and see [step 3](#3-get-the-server). |
+| `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status` (see [step 3](#3-get-the-server)) and the [releases page](https://github.com/hxueh/lark-mcp/releases) (see [releasing](#releasing-a-new-version)). |
+| `update.sh`: `no assets match the file pattern` | The newest release has no executables: its build is still running, or failed. Check the *Actions* tab; see [releasing](#releasing-a-new-version). |
 | `Exec format error` | The executable is for a different processor. Run `update.sh` again, which picks the right one. |
 | Claude/ChatGPT says it can't connect | Open `https://mcp.example.com/` in a browser. If it doesn't load, check DNS, the firewall (ports 80/443), Caddy (`journalctl -u caddy`) and the service. |
 | Registration fails: `Redirect URI not allowed: <url>` | That client's callback URL isn't in `ALLOWED_REDIRECTS`. This can happen if Claude or ChatGPT change their callback URL. Add the exact URL from the message to `ALLOWED_REDIRECTS`, keeping the defaults, and restart. |
