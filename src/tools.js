@@ -96,7 +96,7 @@ export function buildServer(userId) {
     },
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
-Each area (calendar, im, docs, mail…) has its own tools: <area>_read to look things up, and <area>_write to create, change or send${HAS_DELETE ? ', or delete' : ''}. Use lark_help to see a command's flags.
+Each area (calendar, im, docs, mail…) has its own tools: <area>_read to look things up, and <area>_write to create, change, send${HAS_DELETE ? ' or delete' : ''}. Use lark_help to see a command's flags.
 Before sending a message or email, or changing someone else's data, confirm with the user.${HAS_DELETE ? `
 Before deleting, look the item up, tell the user exactly what will be deleted, and wait for them to say yes.` : ''}
 Use --jq to keep output small.
