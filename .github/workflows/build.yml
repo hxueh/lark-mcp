@@ -1,0 +1,80 @@
+# Builds the single-file executables (see scripts/build.mjs) and checks that they start.
+# On a version tag (v1.2.3) it also publishes them as a GitHub release, which servers download.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (linux-${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Build the executable
+        run: node scripts/build.mjs --arch ${{ matrix.arch }}
+
+      - name: Smoke test (x64)
+        if: matrix.arch == 'x64'
+        run: node scripts/smoke-test.mjs dist/lark-mcp-linux-x64
+
+      # The runner is x64, so run the arm64 build under emulation.
+      - name: Set up arm64 emulation
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Smoke test (arm64)
+        if: matrix.arch == 'arm64'
+        run: >
+          docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w node:22-bookworm-slim
+          node scripts/smoke-test.mjs dist/lark-mcp-linux-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lark-mcp-linux-${{ matrix.arch }}
+          path: dist/lark-mcp-linux-${{ matrix.arch }}*
+          retention-days: 14
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # The files a server needs besides the executable, so it can be set up without the source.
+      - name: Add the deployment files
+        run: cp deploy/update.sh deploy/lark-mcp.service deploy/Caddyfile dist/ && cp .env.example dist/env.example
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Also works when the release was first created on GitHub's website.
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          fi

@@ -8,12 +8,16 @@ User=lark-mcp
 Group=lark-mcp
 WorkingDirectory=/opt/lark-mcp
 # Tokens, database and temporary files live in /var/lib/lark-mcp (created by systemd).
+# The executable also unpacks lark-cli there, into bin/.
 Environment=DATA_DIR=/var/lib/lark-mcp
 StateDirectory=lark-mcp
 StateDirectoryMode=0700
 # systemd reads .env as root and passes the settings in, so .env can be readable by root only.
 EnvironmentFile=/opt/lark-mcp/.env
-ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning src/index.js
+# The single-file executable from a GitHub release (see README). If you installed from source
+# instead, use this line in its place:
+# ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning src/index.js
+ExecStart=/opt/lark-mcp/lark-mcp
 Restart=on-failure
 RestartSec=3
 

@@ -2,6 +2,13 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { extractLarkCli, isSea } from './runtime.js';
+
+// The single-file build reads a .env next to it, like `npm start` does (settings already set win).
+// Under systemd the file is root-only and EnvironmentFile= passes the settings in instead.
+if (isSea) {
+  try { process.loadEnvFile(path.join(path.dirname(process.execPath), '.env')); } catch { /* none, or not readable */ }
+}
 
 const env = process.env;
 
@@ -42,7 +49,8 @@ if (Object.keys(brands).length === 0) {
 }
 
 const publicUrl = new URL(required('PUBLIC_URL'));
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The single-file build lives on its own: settings and data default to the folder it is in.
+const root = isSea ? path.dirname(process.execPath) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = path.resolve(env.DATA_DIR || path.join(root, 'data'));
 
 const secret = required('SECRET_KEY');
@@ -56,7 +64,8 @@ export const config = {
   // 32-byte key for encrypting stored Feishu/Lark tokens.
   encryptionKey: createHash('sha256').update(secret).digest(),
   brands,
-  larkCli: env.LARK_CLI_PATH || path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli'),
+  larkCli: env.LARK_CLI_PATH ||
+    (isSea ? extractLarkCli(dataDir) : path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli')),
   // Redirect URIs that connectors may register: full URIs (exact match) or hosts (exact match,
   // any path/port; meant for localhost). Stops someone registering their own client to phish a
   // user's Feishu/Lark sign-in. "*" allows anything.
