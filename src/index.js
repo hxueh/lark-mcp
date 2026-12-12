@@ -8,6 +8,7 @@ import { cleanupExpired } from './store.js';
 import { provider, loginRoutes, callbackUrl } from './oauth.js';
 import { buildServer } from './tools.js';
 import { purgeDownloads, resolveDownload } from './larkcli.js';
+import { asset, isSea } from './runtime.js';
 
 const mcpUrl = new URL(`${config.publicUrl}/mcp`);
 const app = express();
@@ -77,10 +78,17 @@ app.get('/files/:token/:name', (req, res) => {
 });
 
 // Connector icon: Claude and browsers pick it up from serverInfo.icons or the favicon.
-const staticDir = new URL('./static/', import.meta.url).pathname;
-const iconOpts = { root: staticDir, maxAge: '7d' };
-app.get('/icon.svg', (_req, res) => res.sendFile('icon.svg', iconOpts));
-app.get(['/icon.png', '/favicon.ico', '/apple-touch-icon.png'], (_req, res) => res.type('png').sendFile('icon.png', iconOpts));
+// In the single-file build the icons are built into the executable.
+const icon = (name, type) => {
+  if (isSea) {
+    const data = asset(name);
+    return (_req, res) => res.type(type).set('Cache-Control', 'public, max-age=604800').send(data);
+  }
+  const root = new URL('./static/', import.meta.url).pathname;
+  return (_req, res) => res.type(type).sendFile(name, { root, maxAge: '7d' });
+};
+app.get('/icon.svg', icon('icon.svg', 'svg'));
+app.get(['/icon.png', '/favicon.ico', '/apple-touch-icon.png'], icon('icon.png', 'png'));
 
 app.get('/', (_req, res) => {
   res.type('text').send(`Lark / Feishu MCP server is running.\nConnector URL: ${mcpUrl.href}\nBrands: ${Object.keys(config.brands).join(', ')}\n`);

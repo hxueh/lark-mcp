@@ -5,7 +5,7 @@ A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom 
 - **The everyday features:** messages, calendar, docs, drive, whiteboards, wiki, sheets, base (bitable), tasks, mail, people, and meeting minutes and notes, including deleting things. That's 85 hand-picked lark-cli commands; everything else is switched off.
 - **Each person uses their own account.** Connectors sign in with standard MCP OAuth, and the server hands the actual sign-in to Feishu or Lark. Every command runs as that person, with exactly their permissions.
 - **Feishu and Lark from one URL.** Users choose which one to sign in with. You can enable one or both.
-- **Simple to run.** One Node.js process and one SQLite file, with no Docker and no external database. Run it with systemd behind Caddy (or nginx).
+- **Simple to run.** One executable file, downloaded from this repository's releases, and one SQLite file, with no Docker and no external database. The executable includes Node.js and lark-cli, so there's nothing to install or compile. Run it with systemd behind Caddy (or nginx).
 
 ---
 
@@ -15,9 +15,10 @@ A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom 
 - [What the model can do](#what-the-model-can-do)
 - [Requirements](#requirements)
 - [Setup](#setup)
+  - [Deployment at a glance](#deployment-at-a-glance)
   - [1. Create the Feishu / Lark app](#1-create-the-feishu--lark-app)
   - [2. Prepare the server](#2-prepare-the-server)
-  - [3. Get the code](#3-get-the-code)
+  - [3. Get the server](#3-get-the-server)
   - [4. Configure](#4-configure)
   - [5. Run it as a service](#5-run-it-as-a-service)
   - [6. Set up HTTPS](#6-set-up-https)
@@ -174,7 +175,7 @@ The four parts are the command, its access level, a short description for the mo
 
 - **A Linux server** with a public IP address. Ports 80 and 443 must be reachable, because Caddy needs them to get a certificate. 1 CPU and 1 GB of RAM is plenty.
 - **A domain or subdomain** whose DNS points at the server, e.g. `mcp.example.com`.
-- **Node.js 22.13 or newer**, installed system-wide (see below).
+- **x86-64 or ARM64 (aarch64)**, for the ready-made executable. To [build from source](#from-source) instead, you need **Node.js 22.13 or newer**, installed system-wide.
 - **A Feishu and/or Lark developer account**, with permission to create apps in your organization.
 
 ---
@@ -182,6 +183,43 @@ The four parts are the command, its access level, a short description for the mo
 ## Setup
 
 The steps use `mcp.example.com` as the domain; replace it with yours everywhere.
+
+### Deployment at a glance
+
+You don't compile anything on the server. GitHub Actions builds one executable per release, and the server downloads it. This is the whole deployment on a Debian/Ubuntu server, as root (`sudo -i`). Each step is explained in detail below.
+
+**Before you start:** a Feishu and/or Lark app ([step 1](#1-create-the-feishu--lark-app)), a domain pointing at the server, and a GitHub token that can read this repository ([step 3](#3-get-the-server)).
+
+```bash
+# 1. Tools, and a user for the service
+apt-get install -y gh
+useradd --system --home /var/lib/lark-mcp --shell /usr/sbin/nologin lark-mcp
+gh auth login --with-token          # paste the GitHub token, then press Ctrl-D
+
+# 2. Download the server
+mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
+gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern env.example
+sh update.sh
+
+# 3. Settings: PUBLIC_URL, SECRET_KEY (from: openssl rand -hex 32), and your app's ID and secret
+cp env.example .env && nano .env
+chown root:root .env && chmod 600 .env
+
+# 4. Start it
+cp lark-mcp.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now lark-mcp
+journalctl -u lark-mcp -n 5         # should say "Listening on 127.0.0.1:8787"
+
+# 5. HTTPS with Caddy (install it first: https://caddyserver.com/docs/install)
+sed -i 's/mcp.example.com/YOUR.DOMAIN/' Caddyfile
+cp Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy
+```
+
+Then add `https://YOUR.DOMAIN/mcp` as a custom connector in Claude or ChatGPT ([step 7](#7-add-the-connector-in-claude-or-chatgpt)).
+
+**To update later:** `sudo sh /opt/lark-mcp/update.sh`. It downloads the newest release, checks it and restarts the service. See [updating](#updating).
+
+**To publish a new version** (for whoever maintains this repository): push a tag such as `v1.1.0`. See [releasing](#releasing-a-new-version).
 
 ### 1. Create the Feishu / Lark app
 
@@ -235,15 +273,13 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
 
 The commands below are for Debian/Ubuntu. Adapt the package commands for other distributions.
 
-**Install Node.js 22** from NodeSource, so it lives at `/usr/bin/node`:
+**Install the GitHub CLI** (`gh`), which downloads the releases:
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y nodejs git
-node --version    # must be v22.13 or newer
+sudo apt-get install -y gh
 ```
 
-Don't use nvm for the service. Node would then live in a home directory, which the service is not allowed to see.
+On older systems without a `gh` package, follow <https://github.com/cli/cli/blob/trunk/docs/install_linux.md>.
 
 **Create a dedicated user** for the service. It has no login shell, and its home is the data directory:
 
@@ -251,9 +287,42 @@ Don't use nvm for the service. Node would then live in a home directory, which t
 sudo useradd --system --home /var/lib/lark-mcp --shell /usr/sbin/nologin lark-mcp
 ```
 
-### 3. Get the code
+### 3. Get the server
 
-The repository is private, so give the server a read-only **deploy key**:
+Each [release](https://github.com/hxueh/lark-mcp/releases) has a ready-made executable for x86-64 and ARM64 servers. It contains Node.js, the server and lark-cli, so there's nothing else to install. GitHub Actions builds it, checks that it starts, and publishes it (see [releasing](#releasing-a-new-version)).
+
+The repository is private, so the server needs a token to download releases:
+
+1. On GitHub, go to *Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token*.
+2. Under **Repository access**, choose **Only select repositories** and pick `hxueh/lark-mcp`.
+3. Under **Permissions → Repository permissions**, set **Contents** to **Read-only**. Leave everything else at *No access*.
+4. Generate it, then give it to `gh` on the server (paste the token when asked):
+
+   ```bash
+   sudo gh auth login --with-token
+   ```
+
+Then download the setup files and the executable into `/opt/lark-mcp`:
+
+```bash
+sudo mkdir -p /opt/lark-mcp && cd /opt/lark-mcp
+sudo gh release download --repo hxueh/lark-mcp --pattern update.sh --pattern lark-mcp.service --pattern Caddyfile --pattern env.example
+sudo sh update.sh
+```
+
+`update.sh` picks the build for your server's processor, checks its SHA-256 checksum and installs it as `/opt/lark-mcp/lark-mcp`. The first time it runs, the executable unpacks lark-cli into the data directory.
+
+#### From source
+
+To run from the source code instead, you need Node.js. Install Node.js 22 from NodeSource, so it lives at `/usr/bin/node`. Don't use nvm: Node would then live in a home directory, which the service is not allowed to see.
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs git
+node --version    # must be v22.13 or newer
+```
+
+Give the server a read-only **deploy key**:
 
 ```bash
 sudo ssh-keygen -t ed25519 -f /root/.ssh/lark-mcp -N ""
@@ -268,12 +337,13 @@ cd /opt/lark-mcp
 sudo npm ci --omit=dev
 ```
 
-`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform.
+`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform. In the steps below, the setup files are in `deploy/` (and `.env.example` is in the top folder), and in the service file you swap the `ExecStart=` line for the one in its comment.
 
 ### 4. Configure
 
 ```bash
-sudo cp .env.example .env
+cd /opt/lark-mcp
+sudo cp env.example .env      # from source: sudo cp .env.example .env
 openssl rand -hex 32          # copy the output into SECRET_KEY
 sudo nano .env
 ```
@@ -303,7 +373,7 @@ See the [configuration reference](#configuration-reference) for all settings.
 ### 5. Run it as a service
 
 ```bash
-sudo cp deploy/lark-mcp.service /etc/systemd/system/
+sudo cp /opt/lark-mcp/lark-mcp.service /etc/systemd/system/     # from source: deploy/lark-mcp.service, and change ExecStart=
 sudo systemctl daemon-reload
 sudo systemctl enable --now lark-mcp
 sudo systemctl status lark-mcp
@@ -326,8 +396,8 @@ The service listens only on `127.0.0.1`, so it is reachable only through the HTT
 **With Caddy (recommended).** Caddy gets and renews certificates automatically. Install it by following <https://caddyserver.com/docs/install>, then:
 
 ```bash
-sudo nano /opt/lark-mcp/deploy/Caddyfile      # change mcp.example.com to your domain
-sudo cp /opt/lark-mcp/deploy/Caddyfile /etc/caddy/Caddyfile
+sudo nano /opt/lark-mcp/Caddyfile      # change mcp.example.com to your domain (from source: deploy/Caddyfile)
+sudo cp /opt/lark-mcp/Caddyfile /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
@@ -416,8 +486,8 @@ You also need at least one app (one brand):
 | `MAX_CONCURRENT_PER_USER` | `3` | Commands one person can run at once. |
 | `DOWNLOAD_TTL_MINUTES` | `60` | How long download links work. |
 | `PORT`, `HOST` | `8787`, `127.0.0.1` | Where the server listens. Keep `HOST` on localhost behind a proxy. |
-| `DATA_DIR` | `./data` (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. |
-| `LARK_CLI_PATH` | the binary installed by npm | Use a different lark-cli binary. |
+| `DATA_DIR` | `data` next to the executable, or in the source folder (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. The executable also unpacks lark-cli here, into `bin/`. |
+| `LARK_CLI_PATH` | the one built into the executable, or installed by npm | Use a different lark-cli binary. |
 
 ---
 
@@ -439,7 +509,17 @@ The log has one line per sign-in and per command. For a command it records the c
 
 ### Updating
 
-To update this server:
+To update to the newest release:
+
+```bash
+sudo sh /opt/lark-mcp/update.sh
+```
+
+It downloads the executable, checks it, replaces the old one and restarts the service. To install a particular release, or go back to an earlier one, name it: `sudo sh /opt/lark-mcp/update.sh v1.0.0`. Read the release notes first: if `lark-mcp.service` changed, download it again and copy it to `/etc/systemd/system/` as in [step 5](#5-run-it-as-a-service), then run `sudo systemctl daemon-reload`.
+
+Each release includes the lark-cli version from `package-lock.json`. To update lark-cli, update it in the repository (`npm update @larksuite/cli`) and make a new release.
+
+**From source:**
 
 ```bash
 cd /opt/lark-mcp
@@ -448,13 +528,20 @@ sudo npm ci --omit=dev
 sudo systemctl restart lark-mcp
 ```
 
-To update only lark-cli to its newest release:
+### Releasing a new version
+
+The workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the executables for every pull request and every push to `main`, and starts each one to check that it works (the ARM64 one under emulation). The results can be downloaded from the run's page for 14 days.
+
+To publish a release that servers can download, push a version tag:
 
 ```bash
-cd /opt/lark-mcp
-sudo npm update @larksuite/cli
-sudo systemctl restart lark-mcp
+git tag v1.1.0
+git push origin v1.1.0
 ```
+
+The workflow then creates the GitHub release with both executables, their `.sha256` files, and the setup files (`update.sh`, `lark-mcp.service`, `Caddyfile`, `env.example`). You can also create the release on GitHub's website with a new tag; the workflow adds the files to it.
+
+To build an executable yourself, on Linux: `npm ci`, then `npm run build` (or `npm run build -- --arch arm64`). It is written to `dist/`. `npm run smoke-test dist/lark-mcp-linux-x64` checks that it starts.
 
 ### Signing people out
 
@@ -547,7 +634,9 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 |---|---|
 | Service won't start: `Missing required setting …` | A required value in `.env` is empty. |
 | Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
-| `env: 'node': No such file or directory` in `journalctl` | Node isn't at a system path. Install it from NodeSource (see [step 2](#2-prepare-the-server)), not nvm. |
+| `env: 'node': No such file or directory` in `journalctl` | From source only: Node isn't at a system path. Install it from NodeSource (see [from source](#from-source)), not nvm. |
+| `update.sh`: `HTTP 404` or `release not found` | `gh` isn't signed in with a token that can read this repository, or there is no release yet. Check `sudo gh auth status`, and see [step 3](#3-get-the-server). |
+| `Exec format error` | The executable is for a different processor. Run `update.sh` again, which picks the right one. |
 | Claude/ChatGPT says it can't connect | Open `https://mcp.example.com/` in a browser. If it doesn't load, check DNS, the firewall (ports 80/443), Caddy (`journalctl -u caddy`) and the service. |
 | Registration fails: `Redirect URI not allowed: <url>` | That client's callback URL isn't in `ALLOWED_REDIRECTS`. This can happen if Claude or ChatGPT change their callback URL. Add the exact URL from the message to `ALLOWED_REDIRECTS`, keeping the defaults, and restart. |
 | `Finish signing in in the same browser where you started` | The sign-in was continued in a different browser, or with cookies blocked. Start again from Claude/ChatGPT and finish in the browser that opens. |
@@ -575,6 +664,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 - **One app per brand.** The server supports one Feishu app and one Lark app at a time.
 - **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls beyond the two delete commands, and no sharing or admin settings.
 - **No long-running commands.** Commands are stopped at the timeout.
+- **Linux only.** The ready-made executables are for Linux on x86-64 and ARM64. Elsewhere, run from source.
 - **Single process.** Sign-in state and the command queue live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
 
 ---
@@ -609,13 +699,20 @@ src/
   larkcli.js    Runs lark-cli in a private working directory; download links
   store.js      SQLite database, encryption, token helpers
   pages.js      The sign-in pages
+  runtime.js    The single-file build: its built-in files, and unpacking lark-cli
+scripts/
+  build.mjs          Builds the single-file executable
+  smoke-test.mjs     Checks that a built executable starts and works
 deploy/
   lark-mcp.service   systemd unit
   Caddyfile          HTTPS reverse proxy
+  update.sh          Installs or updates the executable from a release
+.github/workflows/
+  build.yml          Builds and tests the executables; publishes releases for version tags
 .env.example         All settings, with comments
 ```
 
-**Dependencies:** [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) (MCP and OAuth server), `express`, `zod`, and [`@larksuite/cli`](https://github.com/larksuite/cli). SQLite comes built into Node.js.
+**Dependencies:** [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) (MCP and OAuth server), `express`, `zod`, and [`@larksuite/cli`](https://github.com/larksuite/cli). SQLite comes built into Node.js. Building the executable also uses `esbuild` and `postject`.
 
 ## License
 

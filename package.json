@@ -4,7 +4,9 @@
   "description": "Remote MCP server exposing lark-cli (Feishu / Lark) to Claude and ChatGPT connectors, with OAuth",
   "main": "src/index.js",
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/index.js"
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/index.js",
+    "build": "node scripts/build.mjs",
+    "smoke-test": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@larksuite/cli": "^1.0.101",
@@ -17,5 +19,9 @@
   "engines": {
     "node": ">=22.13"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
+  }
 }
