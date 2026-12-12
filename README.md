@@ -1,134 +1,531 @@
 # lark-mcp
 
-A remote MCP server that gives Claude and ChatGPT custom connectors full access to **Feishu (飞书)** and **Lark** through the official [lark-cli](https://github.com/larksuite/cli).
+A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom connectors work with **Feishu (飞书)** and **Lark**. It does this by running the official [lark-cli](https://github.com/larksuite/cli).
 
-- **Everything lark-cli can do**: messages, docs, calendar, mail, tasks, drive, wiki, sheets, base, OKR, meetings, approval, plus any of the 2,500+ Open Platform APIs.
-- **Each person signs in with their own account.** The connector uses standard MCP OAuth, and the server passes sign-in through to Feishu or Lark. Every command runs as that person, with their permissions.
-- **Feishu and Lark both work from one connector URL.** Users pick which one to sign in with.
-- **Simple to run**: a Node app with a SQLite file. No Docker and no external database.
+- **Everything lark-cli can do:** messages and group chats, docs, calendar, mail, tasks, drive, wiki, sheets, base (bitable), slides, whiteboards, OKR, meetings and minutes, approval, attendance. Any of the 2,500+ Open Platform APIs can also be called directly.
+- **Each person uses their own account.** Connectors sign in with standard MCP OAuth, and the server hands the actual sign-in to Feishu or Lark. Every command runs as that person, with exactly their permissions.
+- **Feishu and Lark from one URL.** Users choose which one to sign in with. You can enable one or both.
+- **Simple to run.** One Node.js process and one SQLite file, with no Docker and no external database. Run it with systemd behind Caddy (or nginx).
+
+---
+
+## Contents
+
+- [How it works](#how-it-works)
+- [What the model can do](#what-the-model-can-do)
+- [Requirements](#requirements)
+- [Setup](#setup)
+  - [1. Create the Feishu / Lark app](#1-create-the-feishu--lark-app)
+  - [2. Prepare the server](#2-prepare-the-server)
+  - [3. Get the code](#3-get-the-code)
+  - [4. Configure](#4-configure)
+  - [5. Run it as a service](#5-run-it-as-a-service)
+  - [6. Set up HTTPS](#6-set-up-https)
+  - [7. Add the connector in Claude or ChatGPT](#7-add-the-connector-in-claude-or-chatgpt)
+- [Configuration reference](#configuration-reference)
+- [Operating the server](#operating-the-server)
+- [Security model](#security-model)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
+- [Running locally](#running-locally)
+- [Project layout](#project-layout)
+
+---
 
 ## How it works
 
 ```
-Claude / ChatGPT ──MCP + OAuth──▶ Caddy (HTTPS) ──▶ lark-mcp (Node) ──runs──▶ lark-cli ──▶ Feishu / Lark APIs
+┌──────────────────┐  MCP over HTTPS   ┌───────┐        ┌─────────────────────┐  runs   ┌──────────┐        ┌──────────────┐
+│ Claude / ChatGPT │ ────────────────▶ │ Caddy │ ─────▶ │ lark-mcp (Node.js)  │ ──────▶ │ lark-cli │ ─────▶ │ Feishu / Lark│
+│ custom connector │  + OAuth 2.1      │ HTTPS │        │ OAuth · tools · DB  │         │ (binary) │        │   Open APIs  │
+└──────────────────┘                   └───────┘        └─────────────────────┘         └──────────┘        └──────────────┘
 ```
 
-When someone adds the connector, they see a page showing which app is asking. They choose **Feishu** or **Lark** and sign in there. The server stores their Feishu/Lark tokens encrypted and refreshes them automatically.
+The server has two jobs:
 
-Each tool call runs `lark-cli` as a separate process. The process gets that user's token and its own empty working directory, and lark-cli can't read files outside that directory.
+1. **Authorization server for connectors.** Claude and ChatGPT use the standard MCP authorization flow, which includes discovery and dynamic client registration. The server doesn't keep passwords: when a user signs in, it sends them to Feishu or Lark. It stores the Feishu/Lark tokens it gets back, encrypted. It then issues its own tokens to the connector.
+2. **MCP server.** When the model calls a tool, the server looks up who the request belongs to and gets a valid Feishu/Lark token for them, refreshing it if needed. It then runs `lark-cli` with that token. Each command runs as a separate process with its own empty working directory, which is deleted afterwards.
 
-The model gets two tools:
+### Sign-in flow
 
-| Tool | What it does |
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as Claude / ChatGPT
+    participant S as lark-mcp
+    participant F as Feishu / Lark
+    C->>S: POST /mcp (no token)
+    S-->>C: 401 + where to authorize
+    C->>S: register client, then /authorize
+    S-->>U: Consent page, choose Feishu or Lark
+    U->>S: picks Feishu
+    S-->>U: redirect to Feishu sign-in
+    U->>F: signs in, approves scopes
+    F-->>S: /oauth/callback?code=…
+    S->>F: exchange code → user tokens
+    S-->>C: redirect back with this server's code
+    C->>S: /token → access + refresh token
+    C->>S: POST /mcp (Bearer token) → tools work
+```
+
+### Staying signed in
+
+| Token | Lifetime | What happens when it expires |
+|---|---|---|
+| Server → connector access token | 1 hour | The connector refreshes it on its own |
+| Server → connector refresh token | 90 days, rotated on every use | The user is asked to sign in again |
+| Feishu/Lark user token | Set by Feishu/Lark (about 2 hours) | The server refreshes it on its own, just before it is used |
+| Feishu/Lark refresh token | Set by Feishu/Lark, single-use | When it lapses, the server returns 401 and the connector asks the user to sign in again |
+
+Feishu/Lark only issue refresh tokens if the app has **`offline_access`** and **"Refresh user_access_token"** enabled (see [setup](#1-create-the-feishu--lark-app)). Without them, users have to reconnect every couple of hours.
+
+---
+
+## What the model can do
+
+The server provides two tools, and the connector shows the signed-in user's name to the model.
+
+### `lark_read`: read-only
+
+`lark_read` runs commands that lark-cli marks as **read**: listing, searching and fetching. It also runs discovery commands such as `--help`, `schema` and `skills`. It **refuses** anything lark-cli marks as `write` or `high-risk-write`, and tells the model to use `lark_run` instead.
+
+Because it can't change anything, you can set it to *always allow* in Claude or ChatGPT.
+
+### `lark_run`: anything, including changes
+
+`lark_run` runs any command, including ones that send messages, create, edit or delete. It is marked as destructive, so clients ask for confirmation by default. Commands that lark-cli marks **`high-risk-write`** also need `--yes`. The model is told to add `--yes` only after the user has confirmed.
+
+### Arguments
+
+Both tools take the same input:
+
+```json
+{
+  "args": ["im", "+messages-send", "--chat-id", "oc_xxx", "--text", "Hello team"],
+  "files": [{ "name": "report.md", "text": "# Weekly report\n…" }]
+}
+```
+
+- **`args`**: lark-cli arguments as a list, without the leading `lark-cli`. They are passed straight to the program with no shell, so no quoting or escaping is needed.
+- **`files`** (optional): files placed in the working directory before the command runs. Use `text` for text and `base64` for binary. Commands refer to them by name, e.g. `--file report.md` or `--content @msg.json`.
+- **Files the command writes** come back as download links on your domain, e.g. from `drive +download`, `drive +export` or `docs +fetch` with an output path. The links expire after 60 minutes by default.
+
+### Examples
+
+| The user asks | The model calls |
 |---|---|
-| `lark_read` | Runs read-only commands, including `--help`, `schema` and `skills read` for discovery. It refuses any command that lark-cli marks as `write`. Clients can safely auto-approve it. |
-| `lark_run` | Runs any command, including sending, editing and deleting. Commands lark-cli marks `high-risk-write` also need `--yes`, which the model is told to add only after the user confirms. |
+| "What's on my calendar today?" | `lark_read ["calendar", "+agenda"]` |
+| "Find the Q3 planning doc" | `lark_read ["drive", "+search", "--query", "Q3 planning"]` |
+| "Summarize this doc: https://…/docx/…" | `lark_read ["docs", "+fetch", "--url", "https://…"]` |
+| "Send 'Deploy done' to the release group" | `lark_run ["im", "+messages-send", "--chat-id", "oc_…", "--text", "Deploy done"]` |
+| "What parameters does this API take?" | `lark_read ["schema", "calendar.events.list"]` |
+| Anything without a ready-made command | `lark_read ["api", "GET", "/open-apis/…"]` or `lark_run ["api", "POST", "/open-apis/…", "--data", "{…}"]` |
 
-Both tools take lark-cli arguments as a list, e.g. `["calendar", "+agenda"]`. They can also take `files` to upload; the model refers to them by name, e.g. `--file report.pdf`. Files a command writes, such as exports and downloads, come back as download links that expire.
+The exact flags come from lark-cli. The model looks them up with `--help` and reads lark-cli's built-in guides with `["skills", "read", "lark-im"]`.
 
-The server blocks commands that manage lark-cli's own setup: `auth`, `config`, `profile`, `update`, `doctor` and `completion`.
+### Commands that are blocked
+
+These commands manage lark-cli's own setup, which the server handles, so they are refused: `auth`, `config`, `profile`, `update`, `doctor`, `completion`. Acting as the app's bot (`--as bot`) is also refused unless you set `ALLOW_BOT=true`.
+
+---
+
+## Requirements
+
+- **A Linux server** with a public IP address. Ports 80 and 443 must be reachable, because Caddy needs them to get a certificate. 1 CPU and 1 GB of RAM is plenty.
+- **A domain or subdomain** whose DNS points at the server, e.g. `mcp.example.com`.
+- **Node.js 22.13 or newer**, installed system-wide (see below).
+- **A Feishu and/or Lark developer account**, with permission to create apps in your organization.
 
 ---
 
 ## Setup
 
-You need:
-- A Linux server with a public IP.
-- A domain or subdomain pointing at it, e.g. `mcp.example.com`.
-- Node.js **22.13 or newer**.
-- A self-built app on Feishu, on Lark, or on both.
+The steps use `mcp.example.com` as the domain; replace it with yours everywhere.
 
-### 1. Create the app(s)
+### 1. Create the Feishu / Lark app
 
-Do this in the [Feishu developer console](https://open.feishu.cn/app) and/or the [Lark developer console](https://open.larksuite.com/app):
+Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** console at <https://open.larksuite.com/app>, or both. The two consoles are separate, and each needs its own app.
 
-1. **Create a custom app** (企业自建应用 / Custom App). Copy its **App ID** and **App Secret**.
-2. **Security Settings** (安全设置):
-   - Add the redirect URL `https://mcp.example.com/oauth/callback`.
-   - Make sure **Refresh user_access_token** (刷新 user_access_token) is on.
-3. **Permissions & Scopes** (权限管理): enable the user-identity scopes you want to allow, e.g. calendar, IM, docs, drive, mail, task. Also enable **`offline_access`**, so users stay signed in.
-4. **Publish a version** of the app (版本管理与发布) and get it approved in your organization. Permission and security changes only take effect after you publish.
+1. **Create a custom app**
+   - Feishu: 创建企业自建应用. Lark: *Create Custom App*.
+   - Give it a name and icon. Users see these when they sign in.
+2. **Copy the credentials**
+   - Feishu: 凭证与基础信息. Lark: *Credentials & Basic Info*.
+   - Note the **App ID** (starts with `cli_`) and the **App Secret**.
+3. **Add the redirect URL**
+   - Feishu: 安全设置 → 重定向 URL. Lark: *Security Settings → Redirect URLs*.
+   - Add exactly this: `https://mcp.example.com/oauth/callback`.
+   - On the same page, make sure **Refresh user_access_token** (刷新 user_access_token) is **on**.
+4. **Enable permissions**
+   - Feishu: 权限管理. Lark: *Permissions & Scopes*.
+   - Enable **`offline_access`**, plus every **user-identity** (用户身份) scope you want people to be able to use, e.g. calendar, messages, docs, drive, mail, tasks, wiki, sheets, base.
+   - Only enable what you need. Users are asked to approve these scopes when they sign in.
+5. **Set who can use it**
+   - Feishu: 版本管理与发布 → 可用范围. Lark: *Version Management & Release → Availability*.
+   - Choose which people or departments can use the app. Anyone outside this range can't sign in.
+6. **Publish**
+   - Create a version and submit it for release. Your organization's admin may need to approve it.
+   - Permission and security changes only take effect after a new version is published.
 
-At sign-in, the server requests every user scope the app has enabled. If it can't read the app's scope list, the error message says so. In that case, list the scopes yourself in `FEISHU_SCOPES` / `LARK_SCOPES`.
+**Which scopes are requested at sign-in.** By default the server reads your app's settings and requests **every user scope the app has enabled**, plus `offline_access`. Change the app's scopes and the next sign-in picks up the change. The server checks again every 10 minutes. If reading the app's settings fails, the sign-in page shows an error. In that case, list the scopes yourself in `FEISHU_SCOPES` / `LARK_SCOPES` (space-separated). Feishu/Lark allow at most 200 scopes per sign-in.
 
-> **Who can sign in:** a custom app only accepts users from the organization that created it. To let people from other organizations connect, you need a marketplace app (商店应用 / store app), which Feishu/Lark must review.
+> **Who can sign in:** a custom app (自建应用) only accepts users from the organization that created it. To let people from *other* organizations connect, you need a marketplace app (商店应用 / store app), which goes through Feishu/Lark's review. That is outside the scope of this README.
 
-### 2. Install the server
+### 2. Prepare the server
+
+The commands below are for Debian/Ubuntu. Adapt the package commands for other distributions.
+
+**Install Node.js 22** from NodeSource, so it lives at `/usr/bin/node`:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs git
+node --version    # must be v22.13 or newer
+```
+
+Don't use nvm for the service. Node would then live in a home directory, which the service is not allowed to see.
+
+**Create a dedicated user** for the service. It has no login shell, and its home is the data directory:
 
 ```bash
 sudo useradd --system --home /var/lib/lark-mcp --shell /usr/sbin/nologin lark-mcp
-sudo git clone <this repo> /opt/lark-mcp      # or copy the folder there
-cd /opt/lark-mcp
-sudo npm ci --omit=dev                        # also downloads the lark-cli binary
-sudo cp .env.example .env
-sudo nano .env                                # fill in PUBLIC_URL, SECRET_KEY, app IDs and secrets
-sudo chown root:lark-mcp .env && sudo chmod 640 .env
 ```
 
-Generate `SECRET_KEY` with `openssl rand -hex 32`.
+### 3. Get the code
 
-### 3. Run it with systemd
+The repository is private, so give the server a read-only **deploy key**:
+
+```bash
+sudo ssh-keygen -t ed25519 -f /root/.ssh/lark-mcp -N ""
+sudo cat /root/.ssh/lark-mcp.pub
+```
+
+On GitHub, go to the repository's **Settings → Deploy keys → Add deploy key**. Paste the public key and leave **Allow write access** unchecked. Then:
+
+```bash
+sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/lark-mcp" git clone git@github.com:hxueh/lark-mcp.git /opt/lark-mcp
+cd /opt/lark-mcp
+sudo npm ci --omit=dev
+```
+
+`npm ci` installs the dependencies, and that also downloads the **lark-cli binary** for your platform.
+
+### 4. Configure
+
+```bash
+sudo cp .env.example .env
+openssl rand -hex 32          # copy the output into SECRET_KEY
+sudo nano .env
+```
+
+Fill in at least the following. Leave a brand's lines empty to turn it off.
+
+```ini
+PUBLIC_URL=https://mcp.example.com
+SECRET_KEY=<64 hex characters from openssl>
+
+FEISHU_APP_ID=cli_xxxxxxxxxxxx
+FEISHU_APP_SECRET=xxxxxxxxxxxxxxxx
+
+LARK_APP_ID=cli_yyyyyyyyyyyy
+LARK_APP_SECRET=yyyyyyyyyyyyyyyy
+```
+
+Then lock the file down. It contains the app secrets.
+
+```bash
+sudo chown root:lark-mcp .env
+sudo chmod 640 .env
+```
+
+See the [configuration reference](#configuration-reference) for all settings.
+
+### 5. Run it as a service
 
 ```bash
 sudo cp deploy/lark-mcp.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now lark-mcp
-journalctl -u lark-mcp -f                     # logs
+sudo systemctl status lark-mcp
 ```
 
-`node` must be at a system path such as `/usr/bin/node` (e.g. installed from NodeSource), not inside a home directory (nvm), because the service can't see home directories.
+The log should end with:
 
-### 4. HTTPS with Caddy
+```
+Listening on 127.0.0.1:8787
+Connector URL:      https://mcp.example.com/mcp
+OAuth redirect URL: https://mcp.example.com/oauth/callback  (add this in each app's Security Settings)
+```
 
-Install [Caddy](https://caddyserver.com/docs/install), then:
+The service listens only on `127.0.0.1`, so it is reachable only through the HTTPS proxy. Its data lives in `/var/lib/lark-mcp`. systemd creates that folder and makes it private to the service user.
+
+### 6. Set up HTTPS
+
+**With Caddy (recommended).** Caddy gets and renews certificates automatically. Install it by following <https://caddyserver.com/docs/install>, then:
 
 ```bash
-sudo cp deploy/Caddyfile /etc/caddy/Caddyfile   # edit the domain first
+sudo nano /opt/lark-mcp/deploy/Caddyfile      # change mcp.example.com to your domain
+sudo cp /opt/lark-mcp/deploy/Caddyfile /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-If you already use nginx, proxy your domain to `http://127.0.0.1:8787` and set `client_max_body_size 32m;`. The nginx default of 1 MB would block file uploads.
+If Caddy already serves other sites, add the block to your existing Caddyfile instead of replacing it:
 
-Check that it works: `https://mcp.example.com/` should say the server is running.
+```
+mcp.example.com {
+	reverse_proxy 127.0.0.1:8787
+}
+```
 
-### 5. Add the connector
+**With nginx.** If you already run nginx with a certificate (e.g. from certbot), add a server block:
 
-- **Claude**: Settings → Connectors → *Add custom connector* → URL `https://mcp.example.com/mcp`.
-- **ChatGPT**: Settings → Apps & Connectors → Advanced → turn on developer mode → *Create* → URL `https://mcp.example.com/mcp`, authentication *OAuth*.
+```nginx
+server {
+    listen 443 ssl;
+    server_name mcp.example.com;
+    # ssl_certificate / ssl_certificate_key lines as for your other sites
 
-Then connect, choose Feishu or Lark, and sign in.
+    client_max_body_size 32m;          # default is 1 MB, too small for file uploads
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;       # longer than COMMAND_TIMEOUT_SECONDS
+    }
+}
+```
+
+**Check it:** open `https://mcp.example.com/` in a browser. It should say *"Lark / Feishu MCP server is running"* and list the enabled brands.
+
+### 7. Add the connector in Claude or ChatGPT
+
+The connector URL is **`https://mcp.example.com/mcp`**. The exact menu names change from time to time.
+
+**Claude** (claude.ai, desktop and mobile apps)
+1. Go to *Settings → Connectors → Add custom connector*. On Team/Enterprise plans an owner may need to add it first, in the organization's settings.
+2. Enter a name and the connector URL. Leave the advanced OAuth fields empty; they are configured automatically.
+3. Click **Connect**. You'll see this server's page: choose **Feishu** or **Lark**, sign in, and approve.
+4. Optionally, in the connector's tool settings, set `lark_read` to *Always allow*.
+
+**ChatGPT**
+1. Go to *Settings → Apps & Connectors → Advanced settings* and turn on **Developer mode**.
+2. Back in *Apps & Connectors*, choose **Create**. Enter a name and the connector URL, and select **OAuth** as the authentication.
+3. Connect, then choose Feishu or Lark and sign in.
+
+Each person who uses the connector signs in with their own account.
+
+**Try it:** ask *"What's on my Feishu calendar this week?"* or *"List my recent Lark chats."*
 
 ---
 
-## Settings
+## Configuration reference
 
-All settings go in `.env`; see `.env.example`.
+All settings are environment variables, read from `/opt/lark-mcp/.env`. Restart the service after changing any of them: `sudo systemctl restart lark-mcp`.
+
+### Required
+
+| Setting | Example | Meaning |
+|---|---|---|
+| `PUBLIC_URL` | `https://mcp.example.com` | The public HTTPS address, with no trailing slash. Must be `https` unless it's `localhost`. |
+| `SECRET_KEY` | 64 hex chars | Encrypts stored Feishu/Lark tokens. Changing it signs everyone out. |
+
+You also need at least one app (one brand):
+
+| Setting | Meaning |
+|---|---|
+| `FEISHU_APP_ID`, `FEISHU_APP_SECRET` | Enables **Feishu**, using open.feishu.cn |
+| `LARK_APP_ID`, `LARK_APP_SECRET` | Enables **Lark**, using open.larksuite.com |
+
+### Optional
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PUBLIC_URL` | (required) | This server's public HTTPS address |
-| `SECRET_KEY` | (required) | Encrypts stored tokens. Changing it signs everyone out. |
-| `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | | Enables Feishu |
-| `LARK_APP_ID` / `LARK_APP_SECRET` | | Enables Lark |
-| `FEISHU_SCOPES` / `LARK_SCOPES` | all enabled user scopes | Scopes requested at sign-in |
-| `ALLOWED_REDIRECT_HOSTS` | Claude, ChatGPT, localhost | Which apps may register as connectors. This stops others using your server to phish sign-ins. `*` allows any. |
-| `ALLOW_BOT` | `false` | Lets users run commands as the app's bot (`--as bot`). Any connected user could then act as the bot. |
-| `COMMAND_TIMEOUT_SECONDS` | `120` | Per-command time limit |
-| `MAX_OUTPUT_KB` | `200` | Output beyond this is cut off; the model is told to filter with `--jq` |
-| `MAX_UPLOAD_MB` | `20` | Total size of files per call |
-| `DOWNLOAD_TTL_MINUTES` | `60` | How long download links work |
-| `PORT` / `HOST` | `8787` / `127.0.0.1` | Where the server listens. Keep it on localhost behind Caddy. |
-| `DATA_DIR` | `./data` | Database and temporary files |
+| `FEISHU_SCOPES`, `LARK_SCOPES` | every enabled user scope | Space-separated scopes to request at sign-in. `offline_access` is always added. |
+| `ALLOWED_REDIRECT_HOSTS` | `claude.ai claude.com chatgpt.com platform.openai.com localhost 127.0.0.1` | Which apps may register as connectors, by their redirect host. Subdomains are included. `*` allows any. See [security](#security-model). |
+| `ALLOW_BOT` | `false` | Lets users run commands as the app's **bot** (`--as bot`). Every connected user would then be able to act as the bot. |
+| `COMMAND_TIMEOUT_SECONDS` | `120` | A command is stopped after this long. |
+| `MAX_OUTPUT_KB` | `200` | Output beyond this is cut off, and the model is told to narrow it, e.g. with `--jq` or paging. |
+| `MAX_UPLOAD_MB` | `20` | Total size of the `files` in one call. |
+| `DOWNLOAD_TTL_MINUTES` | `60` | How long download links work. |
+| `PORT`, `HOST` | `8787`, `127.0.0.1` | Where the server listens. Keep `HOST` on localhost behind a proxy. |
+| `DATA_DIR` | `./data` (the service sets `/var/lib/lark-mcp`) | Database, temporary working directories and downloads. |
+| `LARK_CLI_PATH` | the binary installed by npm | Use a different lark-cli binary. |
 
-## Updating lark-cli
+---
+
+## Operating the server
+
+### Logs
 
 ```bash
-cd /opt/lark-mcp && sudo npm update @larksuite/cli && sudo systemctl restart lark-mcp
+journalctl -u lark-mcp -f
 ```
 
-## Security notes
+The log has one line per sign-in and per command. For a command it records the command and any positional arguments (e.g. an API path), with the exit code. Flag values, file contents and output are not logged.
 
-- Feishu/Lark tokens are encrypted at rest (AES-256-GCM). Tokens the server issues to connectors are stored only as hashes.
-- lark-cli runs without a shell. Each call gets a fresh private working directory, which is deleted afterwards, and lark-cli refuses file paths outside it. The systemd unit gives the service its own `/tmp`.
-- The sign-in page always shows which app is asking and where the user will be sent back to. Only allowed redirect hosts can register.
-- Users are signed out of Feishu/Lark when their refresh token expires, or when they revoke the app. The connector then asks them to sign in again.
+```
+[login] feishu:ou_1a2b3c (Alice Wang) connected client rvD_dZt9Bh2KaFVOEFB6Gw
+[run] feishu:ou_1a2b3c calendar +agenda -> 0
+[run] lark:ou_9z8y7x im +messages-send -> 0
+```
+
+### Updating
+
+To update this server:
+
+```bash
+cd /opt/lark-mcp
+sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/lark-mcp" git pull
+sudo npm ci --omit=dev
+sudo systemctl restart lark-mcp
+```
+
+To update only lark-cli to its newest release:
+
+```bash
+cd /opt/lark-mcp
+sudo npm update @larksuite/cli
+sudo systemctl restart lark-mcp
+```
+
+### Signing people out
+
+Everything is in `/var/lib/lark-mcp/lark-mcp.db`. Install the `sqlite3` tool (`sudo apt-get install -y sqlite3`) to inspect it.
+
+List the people who have signed in:
+
+```bash
+sudo sqlite3 /var/lib/lark-mcp/lark-mcp.db "SELECT id, name, datetime(updated_at,'unixepoch') FROM users;"
+```
+
+Sign one person out of all their connectors:
+
+```bash
+sudo sqlite3 /var/lib/lark-mcp/lark-mcp.db "DELETE FROM grants WHERE user_id='feishu:ou_1a2b3c'; DELETE FROM users WHERE id='feishu:ou_1a2b3c';"
+```
+
+Sign **everyone** out:
+
+```bash
+sudo systemctl stop lark-mcp
+sudo rm /var/lib/lark-mcp/lark-mcp.db*
+sudo systemctl start lark-mcp
+```
+
+Users can also revoke the app themselves from their Feishu/Lark account settings. The connector then asks them to sign in again.
+
+### Backups
+
+Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens can't be decrypted without `SECRET_KEY`. Losing the database only means everyone signs in again.
+
+### Changing the domain
+
+1. Update `PUBLIC_URL`.
+2. Update the redirect URL in each app's security settings, and publish a new version.
+3. Update the Caddy or nginx config.
+4. Restart the service.
+5. Remove the connector in Claude/ChatGPT and add it again with the new URL.
+
+---
+
+## Security model
+
+**Secrets at rest**
+- Feishu/Lark user tokens are encrypted with AES-256-GCM, using a key derived from `SECRET_KEY`.
+- Codes and tokens this server issues to connectors are stored only as SHA-256 hashes.
+- App secrets stay in `.env`, which only root and the service group can read.
+
+**Isolation between users and from the server**
+- Each command is a separate `lark-cli` process. It receives only the calling user's token, through environment variables, and it has a fresh working directory that is deleted afterwards.
+- The process is started directly, with no shell, so arguments can't inject commands.
+- lark-cli only reads and writes local files inside its working directory, `/tmp` and `~/files`. The systemd unit gives the service a private `/tmp`, and nothing else lives there. So one user can't read another user's files, the database or `.env`.
+- The systemd unit also makes the filesystem read-only except for the data directory, hides home directories, and blocks privilege escalation.
+
+**Who can act as whom**
+- Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
+- Bot identity is off unless `ALLOW_BOT=true`. Without the app secret, lark-cli itself refuses bot commands.
+
+**Protecting sign-ins**
+- Connectors can register only with redirect URLs on allowed hosts (Claude, ChatGPT and localhost by default). This stops someone registering their own "connector" and tricking a user into sending them a sign-in.
+- The sign-in page always shows which app is asking and where the user will be sent back to.
+- PKCE is used both between connector and server and between server and Feishu/Lark.
+- Unfinished sign-ins expire after 15 minutes. Codes expire after 5 minutes and work once.
+
+**Limits:** command timeout, output size, upload size, and the MCP SDK's built-in rate limits on the OAuth endpoints.
+
+**Download links** are unguessable (192-bit random) and expire. Anyone who has a link can download the file until then, so treat links like the file itself.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| Service won't start: `Missing required setting …` | A required value in `.env` is empty. |
+| Service won't start: `Issuer URL must be HTTPS` | `PUBLIC_URL` must start with `https://` (only `localhost` may use `http`). |
+| `env: 'node': No such file or directory` in `journalctl` | Node isn't at a system path. Install it from NodeSource (see [step 2](#2-prepare-the-server)), not nvm. |
+| Claude/ChatGPT says it can't connect | Open `https://mcp.example.com/` in a browser. If it doesn't load, check DNS, the firewall (ports 80/443), Caddy (`journalctl -u caddy`) and the service. |
+| Registration fails: `Redirect URI not allowed` | The client's redirect host isn't in `ALLOWED_REDIRECT_HOSTS`. Add it, or use `*`. |
+| Sign-in page: `Could not read the scopes enabled on the … app` | Either the App ID or Secret is wrong, or the app can't read its own settings. Check the credentials, or set `FEISHU_SCOPES` / `LARK_SCOPES`. |
+| Feishu/Lark shows error **20029** | The redirect URL isn't registered. Add `https://mcp.example.com/oauth/callback` to the app's security settings exactly, and publish. |
+| Feishu/Lark shows error **20027** | A requested scope isn't enabled on the app. Enable it, or remove it from `*_SCOPES`, and publish. |
+| Error **20010** / **20009**, or "no permission to use the app" | The user is outside the app's availability range (可用范围), or the app isn't published or installed in their organization. |
+| Users must reconnect every ~2 hours, and the log says `No refresh token issued` | Enable `offline_access` and **Refresh user_access_token** on the app, then publish a new version. Users then reconnect once. |
+| A command fails with **99991679** / `permission_violations` | The user's sign-in lacks the scope this API needs. Enable the scope on the app, publish, and have the user disconnect and reconnect so they approve it. |
+| `lark_read` says a command is not read-only | Working as intended: that command changes data. The model should use `lark_run`. |
+| `[output truncated …]` | The command returned more than `MAX_OUTPUT_KB`. Ask for less, e.g. with `--jq`, paging or filters, or raise the limit. |
+| `[stopped after 120s]` | The command took too long. Narrow it or raise `COMMAND_TIMEOUT_SECONDS`, and the proxy timeout too. |
+| File upload fails through nginx with `413` | Raise `client_max_body_size`. |
+| Everyone was signed out after a change | `SECRET_KEY` was changed, or the database was deleted. Users just sign in again. |
+
+---
+
+## Limitations
+
+- **Custom apps work only within their own organization.** See the note in [step 1](#1-create-the-feishu--lark-app).
+- **One app per brand.** The server supports one Feishu app and one Lark app at a time.
+- **No long-running commands.** Commands that keep running, such as subscribing to live events, are stopped at the timeout.
+- **Single process.** Sign-in state and the lark-cli risk cache live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
+
+---
+
+## Running locally
+
+To try it on your own machine, put `http://localhost:8787/oauth/callback` in the app's redirect URLs and publish. Then:
+
+```bash
+git clone git@github.com:hxueh/lark-mcp.git && cd lark-mcp
+npm install
+cp .env.example .env     # set PUBLIC_URL=http://localhost:8787, a SECRET_KEY, and your app credentials
+npm start
+```
+
+Connect an MCP client that supports OAuth, e.g. [MCP Inspector](https://github.com/modelcontextprotocol/inspector), to `http://localhost:8787/mcp`. Claude and ChatGPT connectors need a public HTTPS URL. For a quick test you can use a tunnel such as `cloudflared tunnel --url http://localhost:8787`. In that case, set `PUBLIC_URL` and the app's redirect URL to the tunnel address.
+
+---
+
+## Project layout
+
+```
+src/
+  index.js      HTTP server: OAuth endpoints, /mcp, /files downloads, cleanup timer
+  config.js     Reads settings from the environment
+  oauth.js      Authorization server for connectors; hands sign-in to Feishu/Lark
+  upstream.js   Feishu/Lark OAuth: code exchange, token refresh, user info, scope discovery
+  tools.js      The MCP tools (lark_read, lark_run), argument checks, risk lookup
+  larkcli.js    Runs lark-cli in a private working directory; download links
+  store.js      SQLite database, encryption, token helpers
+  pages.js      The sign-in pages
+deploy/
+  lark-mcp.service   systemd unit
+  Caddyfile          HTTPS reverse proxy
+.env.example         All settings, with comments
+```
+
+**Dependencies:** [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk) (MCP and OAuth server), `express`, `zod`, and [`@larksuite/cli`](https://github.com/larksuite/cli). SQLite comes built into Node.js.
+
+## License
+
+MIT
