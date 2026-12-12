@@ -8,7 +8,7 @@ import { getUser, getUserAccessToken } from './upstream.js';
 
 const GROUPS = toolGroups();
 const ALL = [...COMMANDS.keys()];
-const HAS_DELETE = [...COMMANDS.values()].some((c) => c.access === 'delete');
+const HAS_NEEDS_YES = [...COMMANDS.values()].some((c) => c.yes);
 
 function flagValue(flags, name) {
   for (let i = 0; i < flags.length; i++) {
@@ -96,9 +96,9 @@ export function buildServer(userId) {
     },
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
-Each area (calendar, im, docs, base…) has its own tools: <area>_read to look things up, and <area>_write to create, change, send${HAS_DELETE ? ' or delete' : ''}. Use lark_help to see a command's flags.
-Before sending a message, or changing someone else's data, confirm with the user.${HAS_DELETE ? `
-Before deleting, look the item up, tell the user exactly what will be deleted, and wait for them to say yes.` : ''}
+Each area (calendar, im, docs, base…) has its own tools: <area>_read to look things up, and <area>_write to create, change, send or delete. Use lark_help to see a command's flags.
+Before sending a message, or changing someone else's data, confirm with the user.${HAS_NEEDS_YES ? `
+Before deleting, or running a command marked [confirm first], look the item up, tell the user exactly what will happen, and wait for them to say yes.` : ''}
 Use --jq to keep output small.
 Files that commands write come back as download links.`,
     },
@@ -126,13 +126,14 @@ Files that commands write come back as download links.`,
   }
 
   // One tool per lark-cli domain and kind (calendar_read, calendar_write, …), so that each can be
-  // allowed or asked about on its own in Claude or ChatGPT. A domain's delete commands are in its _write tool.
+  // allowed or asked about on its own in Claude or ChatGPT. Everything that isn't a read is in the domain's _write tool.
   for (const { domain, kind, commands } of GROUPS) {
     const label = DOMAIN_LABELS[domain] || domain;
     const subs = commands.map((c) => c.sub);
     const full = commands.map((c) => c.name);
-    const deletes = new Set(commands.filter((c) => c.access === 'delete').map((c) => c.sub));
-    const list = commands.map((c) => `  ${c.sub} — ${c.summary}${deletes.has(c.sub) ? ' [deletes]' : ''}`).join('\n');
+    // lark-cli's high-risk-write commands: they delete things or are hard to undo, and need --yes.
+    const needsYes = new Set(commands.filter((c) => c.yes).map((c) => c.sub));
+    const list = commands.map((c) => `  ${c.sub} — ${c.summary}${needsYes.has(c.sub) ? ' [confirm first]' : ''}`).join('\n');
     const command = z.enum(subs).describe(`Which ${domain} command to run (without "${domain}").`);
     const flags = z.array(z.string()).default([]).describe(FLAGS_DESC);
 
@@ -144,16 +145,17 @@ Files that commands write come back as download links.`,
     }, ({ command, flags }) => run(`${domain} ${command}`, flags, [], full));
 
     else server.registerTool(`${domain}_write`, {
-      title: `${label}: create, change, send${deletes.size ? ' or delete' : ''}`,
-      description: `Create, change, send${deletes.size ? ' or delete' : ''} things in ${label} (${brandLabel}) as the signed-in user. ` +
+      title: `${label}: create, change, send or delete`,
+      description: `Create, change, send or delete things in ${label} (${brandLabel}) as the signed-in user. ` +
         'Confirm with the user before sending messages or changing shared data.' +
-        (deletes.size ? ' Commands marked [deletes] remove things, some for good: only run them after the user has ' +
-          'confirmed exactly what to delete (look it up first and name it to them). Don\'t pass --yes; this tool adds it.' : '') +
+        (needsYes.size ? ' Commands marked [confirm first] delete things or are hard to undo (sharing, restoring, ' +
+          'changing roles…), some for good: only run them after the user has confirmed exactly what will happen ' +
+          '(look it up first and name it to them). Don\'t pass --yes; this tool adds it for those.' : '') +
         ` Commands:\n${list}`,
       inputSchema: { command, flags, files: fileInput },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     }, ({ command, flags, files }) =>
-      run(`${domain} ${command}`, deletes.has(command) ? withYes(flags) : flags, files, full));
+      run(`${domain} ${command}`, needsYes.has(command) ? withYes(flags) : flags, files, full));
   }
 
   server.registerTool('lark_help', {

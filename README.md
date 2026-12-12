@@ -2,7 +2,7 @@
 
 A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom connectors work with **Feishu (飞书)** and **Lark**. It does this by running the official [lark-cli](https://github.com/larksuite/cli).
 
-- **The everyday features:** messages, calendar, docs, drive, whiteboards, wiki, sheets, base (bitable), tasks, people, and meeting minutes and notes, including deleting things. That's 322 hand-picked lark-cli commands; everything else is switched off.
+- **The everyday features:** messages, calendar, docs, drive, whiteboards, wiki, sheets, base (bitable), tasks, people, and meeting minutes and notes, including deleting and sharing things. That's 357 hand-picked lark-cli commands; everything else is switched off.
 - **Each person uses their own account.** Connectors sign in with standard MCP OAuth, and the server hands the actual sign-in to Feishu or Lark. Every command runs as that person, with exactly their permissions.
 - **Feishu and Lark from one URL.** Users choose which one to sign in with. You can enable one or both.
 - **Simple to run.** One executable file, downloaded from this repository's releases, and one SQLite file, with no Docker and no external database. The executable includes Node.js and lark-cli, so there's nothing to install or compile. Run it with systemd behind Caddy (or nginx).
@@ -84,25 +84,25 @@ Feishu/Lark only issue refresh tokens if the app has **`offline_access`** and **
 
 ## What the model can do
 
-The server offers a fixed list of 322 commands. Nearly all are lark-cli's high-level (`+`) commands: in the areas below, every one that lark-cli rates `read` or `write`. Of the ones it rates `high-risk-write`, only the original deletes listed below are offered; the rest (sharing a file, restoring a spreadsheet version, changing roles or fields, deleting views, dashboards, wiki spaces and so on) are left out, as are commands that only work as the app's bot. Two are API commands, for deleting a task and recalling a message, because those have no high-level command. Anything not on the list is refused. That includes other raw API calls, mail, OKR, approval, slides, apps, attendance and mind notes.
+The server offers a fixed list of 357 commands. Nearly all are lark-cli's high-level (`+`) commands: every one of them in the areas below, except the few that only work as the app's bot. Two are API commands, for deleting a task and recalling a message, because those have no high-level command. Anything not on the list is refused. That includes other raw API calls, mail, OKR, approval, slides, apps, attendance and mind notes.
 
 Whiteboards: `whiteboard +export` and `+update` work on an existing whiteboard. To add a new whiteboard to a document, the model uses `docs +create` or `docs +update` with a `<whiteboard type="mermaid">…</whiteboard>` block (Mermaid, PlantUML or SVG).
 
-| Area (tools) | Look up (`<area>_read`) | Create, change or send (`<area>_write`) | Delete (also `<area>_write`) |
-|---|---|---|---|
-| Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` `+list-attendees` `+meeting` | `+create` `+update` `+rsvp` `+join-event` | `+delete` |
-| Messages | chats, chat members, messages, threads, search, read receipts, chat list groups and shortcuts, bookmarks, message files | `+messages-send` `+messages-reply` `+chat-create` `+chat-update`, shortcuts, bookmarks | `messages delete` |
-| Docs | `+search` `+fetch` `+media-download` `+media-preview` `+history-list` `+resource-download` `+script` | `+create` `+update` `+media-insert` `+media-upload` `+history-revert` `+whiteboard-update`, cover image | — |
-| Drive | `+inspect` `+search` `+download` `+export` `+preview` `+pull` `+status`, comments and replies, collaborators, sharing settings, versions, security labels, task status | `+upload` `+import` `+create-folder` `+copy` `+move` `+update-title` `+create-shortcut` `+sync`, comments and replies, `+version-revert`, security labels, `+apply-permission` | `+delete` |
-| Whiteboards | `+export` | `+update` | — |
-| Wiki | `+space-list` `+node-list` `+node-get` `+member-list` | `+node-create` `+move` `+move-to-drive` `+space-create` `+member-add` `+member-remove` | `+node-delete` |
-| Sheets | cells, CSV, typed tables, search, charts, pivots, filters, filter views, conditional formats, dropdowns, images, sparklines, formulas, history, export | cells, CSV, typed tables, styles, merges, inserting/moving/hiding rows and columns, sheets (tabs), charts, pivots, filters, conditional formats, dropdowns, images, sparklines, import | `+cells-clear` `+sheet-delete` |
-| Base (bitable) | bases, tables, fields, records, views, dashboards, forms, workflows, roles, BaseApps, workspaces, templates, `+data-query`, record history and attachments | creating bases, tables, fields, views, dashboards, forms, workflows, roles, BaseApps and workspaces, and changing most of them; `+record-upsert`, attachments, dashboard and form sharing, workflows on/off | `+record-delete` `+field-delete` `+table-delete` |
-| Tasks | `+get-my-tasks` `+search` `+get-related-tasks` `+tasklist-search` | `+create` `+update` `+complete` `+reopen` `+comment` `+assign` `+followers` `+reminder` `+set-ancestor` `+upload-attachment`, tasklists | `tasks delete` |
-| People | `+search-user` `+get-user` `+search-bot` | — | — |
-| Minutes | `+search` `+detail` `+download` | `+update` `+summary` `+todo` `+speaker-replace` `+word-replace` `+upload` `+apply-permission` | — |
-| Meetings | `+search` `+detail` `+recording` `+meeting-events` `+meeting-list-active` | `+meeting-message-send` `+meeting-countdown` | — |
-| Meeting notes | `+detail` `+transcript` | — | — |
+| Area (tools) | Look up (`<area>_read`) | Create, change, send or delete (`<area>_write`) |
+|---|---|---|
+| Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` `+list-attendees` `+meeting` | `+create` `+update` `+rsvp` `+join-event` `+transfer`; deleting: `+delete` |
+| Messages | chats, chat members, messages, threads, search, read receipts, chat list groups and shortcuts, bookmarks, message files | `+messages-send` `+messages-reply` `+chat-create` `+chat-update`, shortcuts, bookmarks; deleting: `messages delete` |
+| Docs | `+search` `+fetch` `+media-download` `+media-preview` `+history-list` `+resource-download` `+script` | `+create` `+update` `+media-insert` `+media-upload` `+history-revert` `+whiteboard-update`, cover image |
+| Drive | `+inspect` `+search` `+download` `+export` `+preview` `+pull` `+status`, comments and replies, collaborators, sharing settings, versions, security labels, task status | `+upload` `+import` `+create-folder` `+copy` `+move` `+update-title` `+create-shortcut` `+push` `+sync`, comments and replies, `+version-revert`, security labels, sharing (`+member-add` `+member-remove`), `+apply-permission`; deleting: `+delete` `+delete-reply` `+version-delete` |
+| Whiteboards | `+export` | `+update` |
+| Wiki | `+space-list` `+node-list` `+node-get` `+member-list` | `+node-create` `+node-copy` `+move` `+move-to-drive` `+space-create` `+member-add` `+member-remove`; deleting: `+node-delete` `+delete-space` |
+| Sheets | cells, CSV, typed tables, search, charts, pivots, filters, filter views, conditional formats, dropdowns, images, sparklines, formulas, history, export | cells, CSV, typed tables, styles, merges, inserting/moving/hiding rows and columns, sheets (tabs), charts, pivots, filters, conditional formats, dropdowns, images, sparklines, import, `+batch-update`, `+history-revert`; deleting: `+cells-clear` `+cells-batch-clear` `+sheet-delete` `+dim-delete`, charts, pivots, filters, filter views, conditional formats, dropdowns, images and sparklines |
+| Base (bitable) | bases, tables, fields, records, views, dashboards, forms, workflows, roles, BaseApps, workspaces, templates, `+data-query`, record history and attachments | creating and changing bases, tables, fields, views, dashboards, forms, workflows, roles, BaseApps and workspaces; `+record-upsert`, attachments, `+form-submit`, dashboard and form sharing, advanced permissions, field extensions, workflows on/off; deleting: `+record-delete` `+field-delete` `+table-delete` `+record-remove-attachment`, views, dashboards and their blocks, forms and questions, roles, BaseApp pages and blocks |
+| Tasks | `+get-my-tasks` `+search` `+get-related-tasks` `+tasklist-search` | `+create` `+update` `+complete` `+reopen` `+comment` `+assign` `+followers` `+reminder` `+set-ancestor` `+upload-attachment`, tasklists; deleting: `tasks delete` |
+| People | `+search-user` `+get-user` `+search-bot` | — |
+| Minutes | `+search` `+detail` `+download` | `+update` `+summary` `+todo` `+speaker-replace` `+word-replace` `+upload` `+apply-permission` |
+| Meetings | `+search` `+detail` `+recording` `+meeting-events` `+meeting-list-active` | `+meeting-message-send` `+meeting-countdown` |
+| Meeting notes | `+detail` `+transcript` | — |
 
 The full list, with a one-line description of each command, is in [`src/commands.js`](src/commands.js). To add or remove a command, see [changing the commands](#changing-the-commands).
 
@@ -113,7 +113,7 @@ The tools follow lark-cli's own layout: one pair per lark-cli domain (`calendar`
 | Tool | What it does |
 |---|---|
 | `<area>_read`, e.g. `calendar_read`, `drive_read` | Looks things up in that area: the read commands above. It can't change anything, so you can set it to *always allow*. |
-| `<area>_write`, e.g. `calendar_write`, `drive_write` | Creates, changes, sends or deletes in that area: the write and delete commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. lark-cli refuses its delete (high-risk-write) commands without `--yes`; this tool adds it for those, so the client's approval prompt is the confirmation. Don't set it to *always allow* unless you want the model to change and delete things in that area without asking. |
+| `<area>_write`, e.g. `calendar_write`, `drive_write` | Creates, changes, sends or deletes in that area: the write commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. lark-cli refuses its high-risk-write commands without `--yes`: deleting, and a few other changes such as sharing a file or changing a role. This tool adds it for those, marks them `[confirm first]` in its description, so the client's approval prompt is the confirmation. Don't set it to *always allow* unless you want the model to change, share and delete things in that area without asking. |
 | `lark_help` | Shows any listed command's flags and examples. It runs nothing against Feishu/Lark. |
 
 `contact` and `note` only have read commands, so they only have a `_read` tool.
@@ -122,9 +122,9 @@ Before deleting, it is told to look the item up and name it to the user, and wai
 
 What "delete" means differs by area. Drive files and folders go to the trash, where they can be restored. Deleting a wiki page also deletes its child pages unless the model passes `--include-children=false`. Sheet tabs, base tables, fields and records, cleared cells, calendar events and tasks can't be brought back. Recalling a message removes it for everyone, within the time limit your organization allows.
 
-Some commands lark-cli rates as plain writes also remove or undo things: `docs +resource-delete` (a cover image), `wiki +member-remove`, `minutes +todo` (it can delete to-dos), `docs +history-revert` and `drive +version-revert` (restoring an earlier version). They go through the same `_write` approval prompt.
+Some `write` commands also take things away or are hard to undo: sharing and unsharing (`drive +member-add`/`+member-remove`, wiki members), restoring an earlier version (`docs +history-revert`, `sheets +history-revert`, `drive +version-revert`), changing a base field's type or a role, `base +form-submit`, `calendar +transfer`, `docs +resource-delete` (a cover image) and `minutes +todo` (it can delete to-dos). `drive +push` only uploads, unless the model adds `--delete-remote --yes`: then it also deletes the folder's Drive files that weren't uploaded. These all go through the same `_write` approval prompt.
 
-Commands that work with a local folder (`drive +pull`, `+sync`, `+status`) use the call's own working directory, which starts empty except for the `files` sent with the call and is deleted afterwards. So `+pull` downloads a folder as links, and `+sync` keeps no record of earlier runs.
+Commands that work with a local folder (`drive +pull`, `+push`, `+sync`, `+status`) use the call's own working directory, which starts empty except for the `files` sent with the call and is deleted afterwards. So `+pull` downloads a folder as links, `+push` uploads the files sent with the call, and `+sync` keeps no record of earlier runs.
 
 ### Input
 
@@ -170,7 +170,7 @@ The list lives in [`src/commands.js`](src/commands.js). Each line looks like thi
 ['calendar +agenda', 'read', "your agenda (today by default)", ["calendar:calendar.event:read"]],
 ```
 
-The four parts are the command, its access level, a short description for the model, and the scopes it needs. The access level is `'read'` (only reads), `'write'` (changes things) or `'delete'` (what lark-cli calls `high-risk-write`; these go in the area's `_write` tool, which adds `--yes`). The first word of the command picks the area, and so the tool; a new area gets its own tools (give it a name in `DOMAIN_LABELS`). lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, or run `lark-cli schema task.tasks.delete` (for example) for an API command, and copy them from there. `lark-cli <command> --help` also prints the risk. Commands run as the signed-in user, so leave out commands that only work as the app's bot (lark-cli's `AuthTypes` without `user`). Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
+The four parts are the command, its access level, a short description for the model, and the scopes it needs. The access level is `'read'` (only reads) or `'write'` (creates, changes, sends, shares or deletes things; these go in the area's `_write` tool). If lark-cli rates the command `high-risk-write`, also add it to `NEEDS_YES` in the same file: the `_write` tool then adds `--yes` for it. The first word of the command picks the area, and so the tool; a new area gets its own tools (give it a name in `DOMAIN_LABELS`). lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, or run `lark-cli schema task.tasks.delete` (for example) for an API command, and copy them from there. `lark-cli <command> --help` also prints the risk. Commands run as the signed-in user, so leave out commands that only work as the app's bot (lark-cli's `AuthTypes` without `user`). Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
 
 ---
 
@@ -245,11 +245,11 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
 
      ```
      offline_access
-     base:app:copy base:app:create base:app:read base:app:update base:appmode:create base:appmode:read base:appmode_block:create base:appmode_block:read base:appmode_block:update base:appmode_page:create base:appmode_page:read base:appmode_page:update base:block:create base:block:read base:block:update base:dashboard:create base:dashboard:read base:dashboard:update base:field:create base:field:delete base:field:read base:field:update base:form:create base:form:read base:form:update base:history:read base:record:create base:record:delete base:record:read base:record:update base:role:create base:role:read base:table:create base:table:delete base:table:read base:table:update base:template:read base:view:read base:view:write_only base:workflow:create base:workflow:read base:workflow:update base:workspace:create base:workspace:read base:workspace:update
+     base:app:copy base:app:create base:app:read base:app:update base:appmode:create base:appmode:read base:appmode_block:create base:appmode_block:read base:appmode_block:update base:appmode_page:create base:appmode_page:delete base:appmode_page:read base:appmode_page:update base:block:create base:block:delete base:block:read base:block:update base:dashboard:create base:dashboard:delete base:dashboard:read base:dashboard:update base:field:create base:field:delete base:field:read base:field:update base:form:create base:form:delete base:form:read base:form:update base:history:read base:record:create base:record:delete base:record:read base:record:update base:role:create base:role:delete base:role:read base:role:update base:table:create base:table:delete base:table:read base:table:update base:template:read base:view:read base:view:write_only base:workflow:create base:workflow:read base:workflow:update base:workspace:create base:workspace:read base:workspace:update
      board:whiteboard:node:create board:whiteboard:node:read
-     calendar:calendar.event:create calendar:calendar.event:delete calendar:calendar.event:join calendar:calendar.event:read calendar:calendar.event:reply calendar:calendar.event:update calendar:calendar.free_busy:read
+     calendar:calendar.event:create calendar:calendar.event:delete calendar:calendar.event:join calendar:calendar.event:read calendar:calendar.event:reply calendar:calendar.event:transfer calendar:calendar.event:update calendar:calendar.free_busy:read
      contact:user.basic_profile:readonly contact:user:search
-     docs:document.comment:create docs:document.comment:read docs:document.comment:write_only docs:document.content:read docs:document.media:download docs:document.media:upload docs:document:copy docs:document:export docs:document:import docs:permission.member:apply docs:permission.member:auth docs:permission.member:retrieve docs:permission.setting:read docs:secure_label:readonly docs:secure_label:write_only
+     docs:document.comment:create docs:document.comment:read docs:document.comment:write_only docs:document.content:read docs:document.media:download docs:document.media:upload docs:document:copy docs:document:export docs:document:import docs:permission.member:apply docs:permission.member:auth docs:permission.member:create docs:permission.member:delete docs:permission.member:retrieve docs:permission.setting:read docs:secure_label:readonly docs:secure_label:write_only
      docx:document:create docx:document:readonly docx:document:write_only
      drive:drive.metadata:readonly drive:file:download drive:file:upload
      im:chat.members:read im:chat:create_by_user im:chat:read im:chat:update im:feed.flag:read im:feed.flag:write im:feed.shortcut:read im:feed.shortcut:write im:feed_group_v1:read im:message im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read im:message.send_as_user im:message:readonly im:message:recall
@@ -259,7 +259,7 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
      space:document:delete space:document:move space:document:shortcut space:folder:create
      task:attachment:write task:comment:write task:task:delete task:task:read task:task:write task:tasklist:read task:tasklist:write
      vc:meeting.interaction:write vc:meeting.meetingevent:read vc:meeting.message:write vc:meeting.search:read vc:note:read vc:record:readonly
-     wiki:member:create wiki:member:retrieve wiki:member:update wiki:node:create wiki:node:move wiki:node:read wiki:node:retrieve wiki:space:read wiki:space:retrieve wiki:space:write_only
+     wiki:member:create wiki:member:retrieve wiki:member:update wiki:node:copy wiki:node:create wiki:node:move wiki:node:read wiki:node:retrieve wiki:space:read wiki:space:retrieve wiki:space:write_only
      ```
 5. **Set who can use it**
    - Feishu: 版本管理与发布 → 可用范围. Lark: *Version Management & Release → Availability*.
@@ -638,7 +638,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/config.toml` together
 
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
-- Deleting is possible, but only through the `<area>_write` tools, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the `'delete'` lines from `src/commands.js` and restart.
+- Deleting is possible, but only through the `<area>_write` tools, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the delete commands (most are in `NEEDS_YES`) from `src/commands.js` and restart.
 - Bot identity is off unless `allow_bot = true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
@@ -699,7 +699,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `/etc/lark-mcp/config.toml` together
 
 - **Custom apps work only within their own organization.** See the note in [step 1](#1-create-the-feishu--lark-app).
 - **One app per brand.** The server supports one Feishu app and one Lark app at a time.
-- **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls beyond the two delete commands, none of lark-cli's high-risk-write commands beyond the listed deletes, and no commands that only work as the app's bot.
+- **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls beyond the two delete commands, and no commands that only work as the app's bot.
 - **No long-running commands.** Commands are stopped at the timeout.
 - **Linux only.** The ready-made executables are for Linux on x86-64 and ARM64. Elsewhere, run from source.
 - **Single process.** Sign-in state and the command queue live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
