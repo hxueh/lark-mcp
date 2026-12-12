@@ -51,10 +51,15 @@ export async function fetchUserInfo(brand, accessToken) {
 export const userIds = (info) =>
   [info.open_id, info.union_id, info.user_id, info.email, info.enterprise_email].filter(Boolean);
 
-// Whether allowed_users lets this person in (an empty list lets everyone in).
-export function isAllowed(ids) {
-  if (config.allowedUsers.length === 0) return true;
-  return ids.some((id) => config.allowedUsers.includes(String(id).toLowerCase()));
+// The allowed_users list that applies to a brand: its own, or else the general one. A brand no
+// longer configured falls back to the general list.
+const allowedUsersFor = (brand) => config.brands[brand]?.allowedUsers ?? config.allowedUsers;
+
+// Whether allowed_users lets this person of this brand in (an empty list lets everyone in).
+export function isAllowed(brand, ids) {
+  const allowed = allowedUsersFor(brand);
+  if (allowed.length === 0) return true;
+  return ids.some((id) => allowed.includes(String(id).toLowerCase()));
 }
 
 // Save (or update) a signed-in user with fresh tokens. Returns the user id.
@@ -93,7 +98,7 @@ export async function getUserAccessToken(userId) {
   const user = getUser(userId);
   if (!user) throw new UpstreamError('Unknown user; sign in again');
   // Checked on every use, so taking someone off allowed_users cuts them off after a restart.
-  if (!isAllowed(user.ids ? JSON.parse(user.ids) : [user.open_id])) throw new UpstreamError('This account is not allowed on this server');
+  if (!isAllowed(user.brand, user.ids ? JSON.parse(user.ids) : [user.open_id])) throw new UpstreamError('This account is not allowed on this server');
   if (user.access_expires_at > now() + 300) return decrypt(user.access_token);
   if (!user.refresh_token || (user.refresh_expires_at && user.refresh_expires_at < now() + 60)) {
     throw new UpstreamError('Feishu/Lark session expired; sign in again');
@@ -144,8 +149,8 @@ export async function loginScopes(brand) {
     } else {
       // Only the enabled scopes that this server's commands actually use.
       const enabled = await fetchAppUserScopes(brand);
-      // With allowed_users set, also the scopes that let user info carry email and user_id, if enabled.
-      const wanted = config.allowedUsers.length ? new Set([...NEEDED_SCOPES, ...IDENTITY_SCOPES]) : NEEDED_SCOPES;
+      // With allowed_users set for this brand, also the scopes that let user info carry email and user_id, if enabled.
+      const wanted = app.allowedUsers.length ? new Set([...NEEDED_SCOPES, ...IDENTITY_SCOPES]) : NEEDED_SCOPES;
       scopes = enabled.filter((sc) => wanted.has(sc));
       const missing = [...NEEDED_SCOPES].filter((sc) => !enabled.includes(sc));
       if (missing.length) console.warn(`[${brand}] Scopes not enabled on the app (the commands that need them won't work): ${missing.join(' ')}`);

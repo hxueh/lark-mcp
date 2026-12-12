@@ -25,6 +25,11 @@ const BRAND_ENDPOINTS = {
   lark: { label: 'Lark', accounts: 'https://accounts.larksuite.com', open: 'https://open.larksuite.com' },
 };
 
+// Who may sign in: open_id, union_id, user_id or email of each person. Empty: anyone who can sign
+// in to the app. Compared without regard to case.
+const users = (v) => list(v).map((u) => u.toLowerCase());
+const allowedUsers = users(env.ALLOWED_USERS);
+
 const brands = {};
 for (const [brand, ep] of Object.entries(BRAND_ENDPOINTS)) {
   const prefix = brand.toUpperCase();
@@ -40,6 +45,10 @@ for (const [brand, ep] of Object.entries(BRAND_ENDPOINTS)) {
     appSecret: required(`${prefix}_APP_SECRET`),
     // Optional explicit scope list; otherwise the needed scopes that are enabled on the app are requested.
     scopes: list(env[`${prefix}_SCOPES`]),
+    // allowed_users under the brand's section replaces the general list for this brand, since an
+    // open_id only means something to one app. An empty list counts as not set, so it can't open a
+    // brand to everyone while the general list restricts it.
+    allowedUsers: users(env[`${prefix}_ALLOWED_USERS`]).length ? users(env[`${prefix}_ALLOWED_USERS`]) : allowedUsers,
   };
 }
 if (Object.keys(brands).length === 0) {
@@ -72,9 +81,8 @@ export const config = {
     'https://platform.openai.com/apps-manage/oauth',
     'localhost', '127.0.0.1', '[::1]',
   ].join(' ')),
-  // Who may sign in: open_id, union_id, user_id or email of each person (any brand). Empty: anyone
-  // who can sign in to the apps. Compared without regard to case.
-  allowedUsers: list(env.ALLOWED_USERS).map((v) => v.toLowerCase()),
+  // The general allowed_users list, for brands without their own (see brands[...].allowedUsers).
+  allowedUsers,
   // Let users act as the app's bot (--as bot). Off by default: every connected user could use it.
   allowBot: bool(env.ALLOW_BOT),
   maxConcurrent: Number(env.MAX_CONCURRENT || 8),      // lark-cli processes at once, server-wide

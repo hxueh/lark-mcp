@@ -168,7 +168,7 @@ export function loginRoutes() {
     try {
       const tokens = await exchangeCode(row.brand, String(req.query.code), callbackUrl(), row.upstream_verifier);
       const info = await fetchUserInfo(row.brand, tokens.access_token);
-      if (!isAllowed(userIds(info))) {
+      if (!isAllowed(row.brand, userIds(info))) {
         console.warn(`[login] refused ${row.brand}:${info.open_id} (${info.name || ''}): not in allowed_users. Their ids: ${userIds(info).join(' ')}`);
         return res.status(403).type('html').send(messagePage(
           `This account isn't allowed to use this server. Ask the administrator to add your ID to allowed_users: ${info.email || info.enterprise_email || info.open_id}`));

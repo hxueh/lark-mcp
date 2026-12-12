@@ -19,8 +19,9 @@ export const DEFAULT_FILE = '/etc/lark-mcp/config.toml';
 const TOP = ['public_url', 'secret_key', 'port', 'host', 'data_dir', 'allowed_redirects', 'allowed_users', 'allow_bot',
   'command_timeout_seconds', 'max_output_kb', 'max_upload_mb', 'max_command_files_mb', 'max_downloads_mb',
   'max_concurrent', 'max_concurrent_per_user', 'download_ttl_minutes', 'lark_cli_path'];
+// allowed_users may also be set per app; it then replaces the general list for that brand.
 // accounts_url and open_url are only for testing against a mock server.
-const APP = ['app_id', 'app_secret', 'scopes', 'accounts_url', 'open_url'];
+const APP = ['app_id', 'app_secret', 'scopes', 'allowed_users', 'accounts_url', 'open_url'];
 const BRANDS = ['feishu', 'lark'];
 
 // How a setting is written in the file, for messages: FEISHU_APP_ID → "app_id under [feishu]".

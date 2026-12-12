@@ -15,7 +15,7 @@ secret_key = ""
 # host = "127.0.0.1"
 # data_dir = "./data"                # the systemd unit sets /var/lib/lark-mcp
 # allowed_redirects = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect", "https://platform.openai.com/apps-manage/oauth", "localhost", "127.0.0.1", "[::1]"]
-# allowed_users = []               # who may sign in: open_id, union_id, user_id or email; empty = anyone
+# allowed_users = []               # who may sign in: open_id, union_id, user_id or email; empty = anyone. A brand can set its own (below)
 # allow_bot = false
 # command_timeout_seconds = 120
 # max_output_kb = 200
@@ -35,6 +35,8 @@ app_secret = ""
 # Optional: which user scopes to request at sign-in.
 # Default: the scopes the commands need that are enabled on the app (read from its settings), plus offline_access.
 # scopes = ["offline_access", "calendar:calendar.event:read"]
+# Optional: who may sign in with this app, in place of the general allowed_users. Empty or unset: the general list.
+# allowed_users = ["ou_xxxxxxxx", "someone@example.com"]
 
 # Lark (international) app, from https://open.larksuite.com/app.
 # To turn Lark off, delete this section or leave app_id empty.
@@ -42,3 +44,4 @@ app_secret = ""
 app_id = ""
 app_secret = ""
 # scopes = []
+# allowed_users = []
