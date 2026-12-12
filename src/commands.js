@@ -1,8 +1,11 @@
 // The lark-cli commands this server offers. Everything else is refused.
 //
-// To add a command, add a line: [command, 'read' | 'write', short description, scopes it needs].
-// 'read' commands are offered in lark_read, 'write' commands in lark_run. Access levels and scopes come
-// from lark-cli's own definitions (see its shortcuts/ folder); keep them in step with lark-cli.
+// To add a command, add a line: [command, 'read' | 'write' | 'delete', short description, scopes it needs].
+// 'read' commands are offered in lark_read, 'write' commands in lark_run, 'delete' commands in lark_delete.
+// 'delete' is for what lark-cli calls high-risk-write (it needs --yes, which lark_delete adds).
+// Access levels and scopes come from lark-cli's own definitions (its shortcuts/ folder, or
+// `lark-cli schema <service.resource.method>` for API commands such as 'task tasks delete');
+// keep them in step with lark-cli.
 
 const LIST = [
   // calendar
@@ -15,6 +18,7 @@ const LIST = [
   ['calendar +create', 'write', "create an event and invite people", ["calendar:calendar.event:create", "calendar:calendar.event:update"]],
   ['calendar +update', 'write', "change an event or its attendees", ["calendar:calendar.event:update"]],
   ['calendar +rsvp', 'write', "accept, decline or tentatively accept an event", ["calendar:calendar.event:reply"]],
+  ['calendar +delete', 'delete', "delete an event (recurring events need --apply-to)", ["calendar:calendar.event:read", "calendar:calendar.event:delete"]],
 
   // im
   ['im +chat-search', 'read', "find group chats by name or member", ["im:chat:read"]],
@@ -27,6 +31,7 @@ const LIST = [
   ['im +messages-resources-download', 'read', "download images/files from a message", ["im:message:readonly"]],
   ['im +messages-send', 'write', "send a message to a chat or person", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
   ['im +messages-reply', 'write', "reply to a message", ["im:message:send_as_bot", "im:message.send_as_user", "im:message"]],
+  ['im messages delete', 'delete', "recall (unsend) a message: --message-id", ["im:message:recall", "im:message", "im:message:send_as_bot"]],
 
   // docs
   ['docs +search', 'read', "search docs, wiki pages and spreadsheets", ["search:docs:read"]],
@@ -42,12 +47,18 @@ const LIST = [
   ['drive +list-comments', 'read', "list comments on a document", ["docs:document.comment:read", "wiki:node:retrieve"]],
   ['drive +upload', 'write', "upload a file to Drive", ["drive:file:upload", "drive:drive.metadata:readonly"]],
   ['drive +add-comment', 'write', "comment on a document", ["drive:drive.metadata:readonly", "docx:document:readonly", "docs:document.comment:create", "docs:document.comment:write_only"]],
+  ['drive +delete', 'delete', "delete a file or folder (it goes to the trash)", ["space:document:delete", "drive:drive.metadata:readonly"]],
+
+  // whiteboard (to add a new whiteboard to a document, use docs +create / docs +update with a <whiteboard> block)
+  ['whiteboard +export', 'read', "export a whiteboard as an image, SVG, Mermaid/PlantUML source or raw nodes", ["board:whiteboard:node:read"]],
+  ['whiteboard +update', 'write', "draw on a whiteboard from Mermaid, PlantUML, SVG or whiteboard DSL", ["board:whiteboard:node:create"]],
 
   // wiki
   ['wiki +space-list', 'read', "list wiki spaces", ["wiki:space:retrieve"]],
   ['wiki +node-list', 'read', "list pages in a wiki space", ["wiki:node:retrieve"]],
   ['wiki +node-get', 'read', "look up a wiki page", ["wiki:node:retrieve"]],
   ['wiki +node-create', 'write', "create a wiki page", ["wiki:node:create", "wiki:node:read", "wiki:space:read"]],
+  ['wiki +node-delete', 'delete', "delete a wiki page (and its children, by default)", ["wiki:node:create", "wiki:node:retrieve"]],
 
   // sheets
   ['sheets +workbook-info', 'read', "list the sheets in a spreadsheet", ["sheets:spreadsheet:read"]],
@@ -57,6 +68,8 @@ const LIST = [
   ['sheets +cells-search', 'read', "find cells", ["sheets:spreadsheet:read"]],
   ['sheets +cells-set', 'write', "write cells", ["sheets:spreadsheet:write_only"]],
   ['sheets +workbook-create', 'write', "create a spreadsheet", ["sheets:spreadsheet:create", "sheets:spreadsheet:write_only"]],
+  ['sheets +cells-clear', 'delete', "clear cell contents and/or formats in a range", ["sheets:spreadsheet:write_only"]],
+  ['sheets +sheet-delete', 'delete', "delete a sheet (tab) from a spreadsheet", ["sheets:spreadsheet:write_only"]],
 
   // base
   ['base +base-get', 'read', "look up a base", ["base:app:read"]],
@@ -67,6 +80,9 @@ const LIST = [
   ['base +record-get', 'read', "get records by ID", ["base:record:read"]],
   ['base +record-batch-create', 'write', "add records", ["base:record:create"]],
   ['base +record-batch-update', 'write', "update records", ["base:record:update"]],
+  ['base +record-delete', 'delete', "delete records", ["base:record:delete"]],
+  ['base +field-delete', 'delete', "delete a field (column)", ["base:field:delete"]],
+  ['base +table-delete', 'delete', "delete a table", ["base:table:delete"]],
 
   // task
   ['task +get-my-tasks', 'read', "tasks assigned to you", ["task:task:read"]],
@@ -76,6 +92,7 @@ const LIST = [
   ['task +complete', 'write', "mark a task done", ["task:task:write"]],
   ['task +comment', 'write', "comment on a task", ["task:comment:write"]],
   ['task +assign', 'write', "assign or unassign people", ["task:task:write"]],
+  ['task tasks delete', 'delete', "delete a task: --task-guid", ["task:task:delete", "task:task:write"]],
 
   // mail
   ['mail +triage', 'read', "list and filter your inbox", ["mail:user_mailbox.message:readonly", "mail:user_mailbox.message.address:read", "mail:user_mailbox.message.subject:read", "mail:user_mailbox.message.body:read"]],
@@ -86,6 +103,8 @@ const LIST = [
   ['mail +send', 'write', "write an email (saved as a draft unless --confirm-send)", ["mail:user_mailbox.message:send", "mail:user_mailbox.message:modify", "mail:user_mailbox:readonly"]],
   ['mail +reply', 'write', "reply to an email (draft unless --confirm-send)", ["mail:user_mailbox.message:modify", "mail:user_mailbox.message:readonly", "mail:user_mailbox:readonly", "mail:user_mailbox.message.address:read", "mail:user_mailbox.message.subject:read", "mail:user_mailbox.message.body:read"]],
   ['mail +reply-all', 'write', "reply to all (draft unless --confirm-send)", ["mail:user_mailbox.message:modify", "mail:user_mailbox.message:readonly", "mail:user_mailbox:readonly", "mail:user_mailbox.message.address:read", "mail:user_mailbox.message.subject:read", "mail:user_mailbox.message.body:read"]],
+  ['mail +message-trash', 'delete', "move emails to the trash", ["mail:user_mailbox.message:modify"]],
+  ['mail +thread-trash', 'delete', "move email conversations to the trash", ["mail:user_mailbox.message:modify"]],
 
   // contact
   ['contact +search-user', 'read', "find people", ["contact:user:search"]],

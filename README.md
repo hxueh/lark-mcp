@@ -2,7 +2,7 @@
 
 A self-hosted **remote MCP server** that lets **Claude** and **ChatGPT** custom connectors work with **Feishu (飞书)** and **Lark**. It does this by running the official [lark-cli](https://github.com/larksuite/cli).
 
-- **The everyday features:** messages, calendar, docs, drive, wiki, sheets, base (bitable), tasks, mail, people, and meeting minutes and notes. That's 71 hand-picked lark-cli commands; everything else is switched off.
+- **The everyday features:** messages, calendar, docs, drive, whiteboards, wiki, sheets, base (bitable), tasks, mail, people, and meeting minutes and notes, including deleting things. That's 85 hand-picked lark-cli commands; everything else is switched off.
 - **Each person uses their own account.** Connectors sign in with standard MCP OAuth, and the server hands the actual sign-in to Feishu or Lark. Every command runs as that person, with exactly their permissions.
 - **Feishu and Lark from one URL.** Users choose which one to sign in with. You can enable one or both.
 - **Simple to run.** One Node.js process and one SQLite file, with no Docker and no external database. Run it with systemd behind Caddy (or nginx).
@@ -83,37 +83,43 @@ Feishu/Lark only issue refresh tokens if the app has **`offline_access`** and **
 
 ## What the model can do
 
-The server offers a fixed list of 71 commands, chosen from lark-cli's high-level commands for everyday work. Anything not on the list is refused. That includes raw API calls, admin and sharing settings, deleting things, OKR, approval, slides and whiteboards.
+The server offers a fixed list of 85 commands, chosen for everyday work. Most are lark-cli's high-level commands. Two are API commands, for deleting a task and recalling a message, because those have no high-level command. Anything not on the list is refused. That includes other raw API calls, admin and sharing settings, deleting whole wiki spaces, OKR, approval and slides.
 
-| Area | Look up (`lark_read`) | Create, change or send (`lark_run`) |
-|---|---|---|
-| Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` | `+create` `+update` `+rsvp` |
-| Messages | `+chat-search` `+chat-list` `+chat-messages-list` `+threads-messages-list` `+messages-search` `+messages-mget` `+messages-resources-download` | `+messages-send` `+messages-reply` |
-| Docs | `+search` `+fetch` `+media-download` | `+create` `+update` |
-| Drive | `+inspect` `+download` `+export` `+list-comments` | `+upload` `+add-comment` |
-| Wiki | `+space-list` `+node-list` `+node-get` | `+node-create` |
-| Sheets | `+workbook-info` `+sheet-info` `+cells-get` `+csv-get` `+cells-search` | `+cells-set` `+workbook-create` |
-| Base (bitable) | `+base-get` `+table-list` `+field-list` `+record-list` `+record-search` `+record-get` | `+record-batch-create` `+record-batch-update` |
-| Tasks | `+get-my-tasks` `+search` | `+create` `+update` `+complete` `+comment` `+assign` |
-| Mail | `+triage` `+message` `+messages` `+thread` | `+draft-create` `+send` `+reply` `+reply-all` |
-| People | `+search-user` `+get-user` | — |
-| Minutes | `+search` `+detail` | — |
-| Meetings | `+search` `+detail` | — |
-| Meeting notes | `+detail` `+transcript` | — |
+Whiteboards: `whiteboard +export` and `+update` work on an existing whiteboard. To add a new whiteboard to a document, the model uses `docs +create` or `docs +update` with a `<whiteboard type="mermaid">…</whiteboard>` block (Mermaid, PlantUML or SVG).
+
+| Area | Look up (`lark_read`) | Create, change or send (`lark_run`) | Delete (`lark_delete`) |
+|---|---|---|---|
+| Calendar | `+agenda` `+search-event` `+get` `+freebusy` `+suggestion` `+room-find` | `+create` `+update` `+rsvp` | `+delete` |
+| Messages | `+chat-search` `+chat-list` `+chat-messages-list` `+threads-messages-list` `+messages-search` `+messages-mget` `+messages-resources-download` | `+messages-send` `+messages-reply` | `messages delete` |
+| Docs | `+search` `+fetch` `+media-download` | `+create` `+update` | — |
+| Drive | `+inspect` `+download` `+export` `+list-comments` | `+upload` `+add-comment` | `+delete` |
+| Whiteboards | `+export` | `+update` | — |
+| Wiki | `+space-list` `+node-list` `+node-get` | `+node-create` | `+node-delete` |
+| Sheets | `+workbook-info` `+sheet-info` `+cells-get` `+csv-get` `+cells-search` | `+cells-set` `+workbook-create` | `+cells-clear` `+sheet-delete` |
+| Base (bitable) | `+base-get` `+table-list` `+field-list` `+record-list` `+record-search` `+record-get` | `+record-batch-create` `+record-batch-update` | `+record-delete` `+field-delete` `+table-delete` |
+| Tasks | `+get-my-tasks` `+search` | `+create` `+update` `+complete` `+comment` `+assign` | `tasks delete` |
+| Mail | `+triage` `+message` `+messages` `+thread` | `+draft-create` `+send` `+reply` `+reply-all` | `+message-trash` `+thread-trash` |
+| People | `+search-user` `+get-user` | — | — |
+| Minutes | `+search` `+detail` | — | — |
+| Meetings | `+search` `+detail` | — | — |
+| Meeting notes | `+detail` `+transcript` | — | — |
 
 The full list, with a one-line description of each command, is in [`src/commands.js`](src/commands.js). To add or remove a command, see [changing the commands](#changing-the-commands).
 
 ### The tools
 
-The model gets three tools. Each command list appears in the tool's description, and the `command` field only accepts commands from that list.
+The model gets four tools. Each command list appears in the tool's description, and the `command` field only accepts commands from that list.
 
 | Tool | What it does |
 |---|---|
 | `lark_read` | Looks things up: the read commands above. It can't change anything, so you can set it to *always allow* in Claude or ChatGPT. |
 | `lark_run` | Creates, changes or sends: the write commands above. It is marked as making changes, so Claude and ChatGPT ask before each use by default. |
+| `lark_delete` | Deletes: the delete commands above. It is separate so that you can let `lark_run` through and still be asked before every delete. lark-cli refuses these commands without `--yes`; this tool adds it, so the client's approval prompt is the confirmation. Don't set it to *always allow* unless you want the model to delete without asking. |
 | `lark_help` | Shows any listed command's flags and examples. It runs nothing against Feishu/Lark. |
 
-Mail is safe by default: `mail +send`, `+reply` and `+reply-all` save a **draft** unless the model adds `--confirm-send`. The model is told to do that only after the user confirms.
+Mail is safe by default: `mail +send`, `+reply` and `+reply-all` save a **draft** unless the model adds `--confirm-send`. The model is told to do that only after the user confirms. Before deleting, it is told to look the item up and name it to the user, and wait for a yes.
+
+What "delete" means differs by area. Drive files and folders go to the trash, where they can be restored. Emails are moved to the trash. Deleting a wiki page also deletes its child pages unless the model passes `--include-children=false`. Sheet tabs, base tables, fields and records, cleared cells, calendar events and tasks can't be brought back. Recalling a message removes it for everyone, within the time limit your organization allows.
 
 ### Input
 
@@ -140,6 +146,8 @@ Mail is safe by default: `mail +send`, `+reply` and `+reply-all` save a **draft*
 | "What did we decide in yesterday's design review?" | `lark_read` `vc +search`, then `minutes +detail` |
 | "Send 'Deploy done' to the release group" | `lark_read` `im +chat-search` to find the chat, then `lark_run` `im +messages-send` `["--chat-id", "oc_…", "--text", "Deploy done"]` |
 | "Draft a reply to Alice's email" | `lark_run` `mail +reply` (saved as a draft) |
+| "Show me the architecture diagram in this doc" | `lark_read` `docs +fetch` to find the whiteboard token, then `whiteboard +export` `["--whiteboard-token", "…", "--output-type", "preview", "--output", "board.png"]` |
+| "Cancel tomorrow's 1:1 with Bob" | `lark_read` `calendar +agenda` to find it; the model names the event, the user says yes; then `lark_delete` `calendar +delete` `["--event-id", "…"]` |
 
 ### What else is refused
 
@@ -155,7 +163,7 @@ The list lives in [`src/commands.js`](src/commands.js). Each line looks like thi
 ['calendar +agenda', 'read', "your agenda (today by default)", ["calendar:calendar.event:read"]],
 ```
 
-The four parts are the command, whether it only reads (`'read'`) or changes things (`'write'`), a short description for the model, and the scopes it needs. lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, and copy them from there. Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
+The four parts are the command, its access level, a short description for the model, and the scopes it needs. The access level is `'read'` (only reads), `'write'` (changes things) or `'delete'` (what lark-cli calls `high-risk-write`; these go in `lark_delete`). lark-cli defines the access level and scopes for each command: see the `Risk` and `Scopes` fields in its [`shortcuts/`](https://github.com/larksuite/cli/tree/main/shortcuts) folder, or run `lark-cli schema task.tasks.delete` (for example) for an API command, and copy them from there. `lark-cli <command> --help` also prints the risk. Don't add `apps` or `event` commands. `apps` runs git and npm on the server, and `event` starts background processes. After changing the list, restart the service, enable any new scopes on the app, and have users reconnect.
 
 ---
 
@@ -192,18 +200,20 @@ Do this in the **Feishu** console at <https://open.feishu.cn/app>, the **Lark** 
 
      ```
      offline_access
-     base:app:read base:field:read base:record:create base:record:read base:record:update base:table:read
-     calendar:calendar.event:create calendar:calendar.event:read calendar:calendar.event:reply calendar:calendar.event:update calendar:calendar.free_busy:read
+     base:app:read base:field:delete base:field:read base:record:create base:record:delete base:record:read base:record:update base:table:delete base:table:read
+     board:whiteboard:node:create board:whiteboard:node:read
+     calendar:calendar.event:create calendar:calendar.event:delete calendar:calendar.event:read calendar:calendar.event:reply calendar:calendar.event:update calendar:calendar.free_busy:read
      contact:user.basic_profile:readonly contact:user:search
      docs:document.comment:create docs:document.comment:read docs:document.comment:write_only docs:document.content:read docs:document.media:download docs:document:export docs:permission.member:auth
      docx:document:create docx:document:readonly docx:document:write_only
      drive:drive.metadata:readonly drive:file:download drive:file:upload
-     im:chat:read im:message im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read im:message.send_as_user im:message:readonly
+     im:chat:read im:message im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read im:message.send_as_user im:message:readonly im:message:recall
      mail:user_mailbox.message.address:read mail:user_mailbox.message.body:read mail:user_mailbox.message.subject:read mail:user_mailbox.message:modify mail:user_mailbox.message:readonly mail:user_mailbox.message:send mail:user_mailbox:readonly
      minutes:minutes.artifacts:read minutes:minutes.basic:read minutes:minutes.search:read
      search:docs:read search:message
      sheets:spreadsheet:create sheets:spreadsheet:read sheets:spreadsheet:write_only
-     task:comment:write task:task:read task:task:write
+     space:document:delete
+     task:comment:write task:task:delete task:task:read task:task:write
      vc:meeting.meetingevent:read vc:meeting.search:read vc:note:read vc:record:readonly
      wiki:node:create wiki:node:read wiki:node:retrieve wiki:space:read wiki:space:retrieve
      ```
@@ -356,7 +366,7 @@ The connector URL is **`https://mcp.example.com/mcp`**. The exact menu names cha
 1. Go to *Settings → Connectors → Add custom connector*. On Team/Enterprise plans an owner may need to add it first, in the organization's settings.
 2. Enter a name and the connector URL. Leave the advanced OAuth fields empty; they are configured automatically.
 3. Click **Connect**. You'll see this server's page: choose **Feishu** or **Lark**, sign in, and approve.
-4. Optionally, in the connector's tool settings, set `lark_read` to *Always allow*.
+4. Optionally, in the connector's tool settings, set `lark_read` to *Always allow*. Leave `lark_delete` set to ask: its approval prompt is the only confirmation a delete gets.
 
 **ChatGPT**
 1. Go to *Settings → Apps & Connectors → Advanced settings* and turn on **Developer mode**.
@@ -505,6 +515,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 **Who can act as whom**
 - Commands always run as the signed-in user, limited by that user's own Feishu/Lark permissions and the scopes they approved.
+- Deleting is possible, but only through `lark_delete`, which clients ask about before each call unless the user turns that off. To take deleting away entirely, remove the `'delete'` lines from `src/commands.js` and restart.
 - Bot identity is off unless `ALLOW_BOT=true`. Without the app secret, lark-cli itself refuses bot commands.
 
 **Protecting sign-ins**
@@ -559,7 +570,7 @@ Back up `/var/lib/lark-mcp/lark-mcp.db` and `.env` together. The stored tokens c
 
 - **Custom apps work only within their own organization.** See the note in [step 1](#1-create-the-feishu--lark-app).
 - **One app per brand.** The server supports one Feishu app and one Lark app at a time.
-- **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls, no deleting, and no sharing or admin settings.
+- **A chosen set of commands.** Only the commands in `src/commands.js` are available. There are no raw API calls beyond the two delete commands, and no sharing or admin settings.
 - **No long-running commands.** Commands are stopped at the timeout.
 - **Single process.** Sign-in state and the command queue live in one Node process and one SQLite file. Run one instance; it comfortably serves a team.
 
@@ -590,8 +601,8 @@ src/
   config.js     Reads settings from the environment
   oauth.js      Authorization server for connectors; hands sign-in to Feishu/Lark
   upstream.js   Feishu/Lark OAuth: code exchange, token refresh, user info, scope discovery
-  commands.js   The commands on offer, whether each reads or writes, and the scopes they need
-  tools.js      The MCP tools (lark_read, lark_run, lark_help) and argument checks
+  commands.js   The commands on offer, whether each reads, writes or deletes, and the scopes they need
+  tools.js      The MCP tools (lark_read, lark_run, lark_delete, lark_help) and argument checks
   larkcli.js    Runs lark-cli in a private working directory; download links
   store.js      SQLite database, encryption, token helpers
   pages.js      The sign-in pages

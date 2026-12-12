@@ -9,6 +9,8 @@ import { getUser, getUserAccessToken } from './upstream.js';
 const namesFor = (access) => [...COMMANDS].filter(([, c]) => !access || c.access === access).map(([name]) => name);
 const READ = namesFor('read');
 const WRITE = namesFor('write');
+const DELETE = namesFor('delete');
+const ALL = [...READ, ...WRITE, ...DELETE];
 
 function flagValue(flags, name) {
   for (let i = 0; i < flags.length; i++) {
@@ -29,6 +31,12 @@ function buildArgs(command, flags, allowed) {
   const as = flagValue(flags, '--as');
   if (as && as !== 'user' && !config.allowBot) throw new Error('This server only allows acting as the signed-in user (--as user).');
   return { args: [...command.split(' '), ...flags], bot: as === 'bot' };
+}
+
+// lark-cli refuses high-risk commands without --yes. lark_delete is that confirmation (the client asks
+// the user to approve the call), so it replaces any --yes the model passed with a plain one.
+function withYes(flags) {
+  return [...flags.filter((f) => f !== '--yes' && !f.startsWith('--yes=')), '--yes'];
 }
 
 // Commands currently running per user (across all their requests).
@@ -81,8 +89,10 @@ export function buildServer(userId) {
     { name: 'lark', version: '1.0.0' },
     {
       instructions: `Access to ${brandLabel}, signed in as ${user.name || user.open_id}.
-Use lark_read to look things up, lark_run to create, change or send, and lark_help to see a command's flags.
-Before sending a message or email, or changing someone else's data, confirm with the user. Use --jq to keep output small.
+Use lark_read to look things up, lark_run to create, change or send,${DELETE.length ? ' lark_delete to delete,' : ''} and lark_help to see a command's flags.
+Before sending a message or email, or changing someone else's data, confirm with the user.${DELETE.length ? `
+Before deleting, look the item up, tell the user exactly what will be deleted, and wait for them to say yes.` : ''}
+Use --jq to keep output small.
 Files that commands write come back as download links.`,
     },
   );
@@ -130,12 +140,25 @@ Files that commands write come back as download links.`,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, ({ command, flags, files }) => run(command, flags, files, WRITE));
 
+  // Offered only if commands.js has delete commands (remove them to turn deleting off).
+  if (DELETE.length) server.registerTool('lark_delete', {
+    title: `Delete in ${brandLabel}`,
+    description: `Delete things in ${brandLabel} as the signed-in user. Some deletions can't be undone. ` +
+      'Only call this after the user has confirmed exactly what to delete: look it up first and name it to them. ' +
+      `Don't pass --yes; this tool confirms to lark-cli for you. Commands:\n${commandList('delete')}`,
+    inputSchema: {
+      command: z.enum(DELETE).describe('Which command to run.'),
+      flags: z.array(z.string()).default([]).describe(FLAGS_DESC),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, ({ command, flags }) => run(command, withYes(flags), [], DELETE));
+
   server.registerTool('lark_help', {
     title: 'Show a command\'s flags',
-    description: 'Show how to use one of the commands available in lark_read or lark_run: its flags and examples.',
-    inputSchema: { command: z.enum([...READ, ...WRITE]).describe('The command to explain.') },
+    description: 'Show how to use one of the commands available in lark_read, lark_run or lark_delete: its flags and examples.',
+    inputSchema: { command: z.enum(ALL).describe('The command to explain.') },
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, ({ command }) => run(command, ['--help'], [], [...READ, ...WRITE]));
+  }, ({ command }) => run(command, ['--help'], [], ALL));
 
   return server;
 }
