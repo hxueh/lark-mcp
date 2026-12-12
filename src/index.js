@@ -1,0 +1,61 @@
+// Entry point: HTTP server with OAuth endpoints, the /mcp endpoint, and file downloads.
+import express from 'express';
+import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { config } from './config.js';
+import { cleanupExpired } from './store.js';
+import { provider, loginRoutes, callbackUrl } from './oauth.js';
+import { buildServer } from './tools.js';
+import { purgeDownloads, resolveDownload } from './larkcli.js';
+
+const mcpUrl = new URL(`${config.publicUrl}/mcp`);
+const app = express();
+app.set('trust proxy', 1); // behind Caddy/nginx
+app.disable('x-powered-by');
+
+app.use(mcpAuthRouter({
+  provider,
+  issuerUrl: new URL(config.publicUrl),
+  resourceServerUrl: mcpUrl,
+  resourceName: 'Lark / Feishu (lark-cli)',
+}));
+app.use(loginRoutes());
+
+const auth = requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl) });
+
+// Stateless MCP: every request gets its own server bound to the signed-in user.
+app.post('/mcp', auth, express.json({ limit: `${Math.ceil(config.maxUploadBytes * 1.4 / 1048576) + 1}mb` }), async (req, res) => {
+  const server = buildServer(req.auth.extra.userId);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on('close', () => { transport.close(); server.close(); });
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (e) {
+    console.error('[mcp]', e);
+    if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
+  }
+});
+const notAllowed = (_req, res) => res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
+app.get('/mcp', notAllowed);
+app.delete('/mcp', notAllowed);
+
+// Files written by lark-cli (exports, downloads). Links are unguessable and expire.
+app.get('/files/:token/:name', (req, res) => {
+  const file = resolveDownload(req.params.token, req.params.name);
+  if (!file) return res.status(404).send('Not found or expired');
+  res.download(file);
+});
+
+app.get('/', (_req, res) => {
+  res.type('text').send(`Lark / Feishu MCP server is running.\nConnector URL: ${mcpUrl.href}\nBrands: ${Object.keys(config.brands).join(', ')}\n`);
+});
+
+setInterval(() => { try { cleanupExpired(); purgeDownloads(); } catch (e) { console.error('[cleanup]', e); } }, 10 * 60 * 1000).unref();
+
+app.listen(config.port, config.host, () => {
+  console.log(`Listening on ${config.host}:${config.port}`);
+  console.log(`Connector URL:      ${mcpUrl.href}`);
+  console.log(`OAuth redirect URL: ${callbackUrl()}  (add this in each app's Security Settings)`);
+});

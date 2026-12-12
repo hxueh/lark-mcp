@@ -1,0 +1,28 @@
+[Unit]
+Description=Lark / Feishu MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lark-mcp
+Group=lark-mcp
+WorkingDirectory=/opt/lark-mcp
+# Tokens, database and temporary files live in /var/lib/lark-mcp (created by systemd).
+Environment=DATA_DIR=/var/lib/lark-mcp
+StateDirectory=lark-mcp
+StateDirectoryMode=0700
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning --env-file=/opt/lark-mcp/.env src/index.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening. PrivateTmp matters: lark-cli may read files in /tmp, so give the service its own.
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
