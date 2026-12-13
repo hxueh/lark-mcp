@@ -71,13 +71,14 @@ export const config = {
   brands,
   larkCli: env.LARK_CLI_PATH ||
     (isSea ? extractLarkCli(dataDir) : path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli')),
-  // Redirect URIs that connectors may register: full URIs (exact match) or hosts (exact match,
-  // any path/port; meant for localhost). Stops someone registering their own client to phish a
+  // Redirect URIs that connectors may register: full URIs (exact match), URIs ending in "/"
+  // (path prefix) or hosts (exact match, any path/port; meant for localhost). Stops someone registering their own client to phish a
   // user's Feishu/Lark sign-in. "*" allows anything.
   allowedRedirects: list(env.ALLOWED_REDIRECTS || [
     'https://claude.ai/api/mcp/auth_callback',
     'https://claude.com/api/mcp/auth_callback',
     'https://chatgpt.com/connector_platform_oauth_redirect',
+    'https://chatgpt.com/connector/oauth/', // ChatGPT's per-app callbacks: .../connector/oauth/{callback_id}
     'https://platform.openai.com/apps-manage/oauth',
     'localhost', '127.0.0.1', '[::1]',
   ].join(' ')),

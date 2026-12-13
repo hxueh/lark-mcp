@@ -133,7 +133,7 @@ Settings live in `/etc/lark-mcp/config.toml` (see [`config.example.toml`](config
 | `scopes` under `[feishu]` / `[lark]` | needed scopes enabled on the app | Scopes to request at sign-in instead. |
 | `allowed_users` under `[feishu]` / `[lark]` | the general `allowed_users` | Who may sign in with that app, in place of the general list. Useful because an `open_id` belongs to one app. An empty list counts as not set. |
 | `allowed_users` | `[]` (anyone) | Who may use the server: `open_id`, `union_id`, `user_id` or email, case-insensitive. Others are refused at sign-in (the page shows the ID to add; the log lists all their IDs), and checked on every request. Email and `user_id` need the contact scopes from [step 1](#1-create-the-feishu--lark-app); `open_id` always works but differs per app. Applies to each brand without its own list. |
-| `allowed_redirects` | Claude's and ChatGPT's callbacks, localhost | Connector redirect URIs allowed to register. A bare host allows any port/path on it; `*` allows anything. |
+| `allowed_redirects` | Claude's and ChatGPT's callbacks, localhost | Connector redirect URIs allowed to register. One ending in `/` allows any path under it; a bare host allows any port/path on it; `*` allows anything. Setting it replaces the defaults, so list those you still want. |
 | `allow_bot` | `false` | Let users run commands as the app's bot. |
 | `command_timeout_seconds` | `120` | Per-command time limit. |
 | `max_output_kb` | `200` | Output beyond this is cut off. |
