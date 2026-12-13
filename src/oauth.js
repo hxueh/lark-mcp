@@ -11,16 +11,20 @@ import { consentPage, messagePage } from './pages.js';
 const CALLBACK_PATH = '/oauth/callback';
 export const callbackUrl = () => `${config.publicUrl}${CALLBACK_PATH}`;
 
-// A redirect URI is allowed if it exactly matches an allowed URI, or its host is an allowed
+// A redirect URI is allowed if it exactly matches an allowed URI, starts with an allowed URI
+// that ends in "/" (a path prefix, e.g. ChatGPT's per-app callbacks), or its host is an allowed
 // host (exact match, no subdomains; meant for localhost, where clients pick their own port).
 function redirectUriAllowed(uri) {
   const allowed = config.allowedRedirects;
   if (allowed.includes('*')) return true;
   if (allowed.includes(uri)) return true;
   try {
-    const { hostname, protocol } = new URL(uri);
+    const url = new URL(uri);
+    const { hostname, protocol } = url;
     const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
     if (protocol !== 'https:' && !local) return false;
+    // Compare the normalized form too, so "../" can't step outside the prefix.
+    if (allowed.some((a) => a.endsWith('/') && a.includes('://') && uri.startsWith(a) && url.href.startsWith(a))) return true;
     return allowed.some((h) => !h.includes('/') && hostname === h);
   } catch { return false; }
 }
