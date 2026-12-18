@@ -19,6 +19,22 @@ function required(name) {
 const list = (v) => (v || '').split(/[\s,]+/).filter(Boolean);
 const bool = (v) => /^(1|true|yes|on)$/i.test(v || '');
 
+// allowed_redirects entries: "/pattern/" is a regular expression, which may itself contain commas
+// (e.g. \d{1,5}), so only other entries are split on commas. Patterns must match the whole URI.
+const isPattern = (e) => e.length > 2 && e.startsWith('/') && e.endsWith('/');
+function redirectList(v) {
+  const entries = (v || '').split(/\s+/).flatMap((e) => (isPattern(e) ? [e] : e.split(','))).filter(Boolean);
+  const patterns = [];
+  for (const e of entries.filter(isPattern)) {
+    try {
+      patterns.push(new RegExp(`^(?:${e.slice(1, -1)})$`, 'u'));
+    } catch (err) {
+      throw new Error(`Invalid regular expression in allowed_redirects in ${where}: ${e} (${err.message})`);
+    }
+  }
+  return { allowedRedirects: entries.filter((e) => !isPattern(e)), allowedRedirectPatterns: patterns };
+}
+
 // Endpoints for each brand. Feishu = China, Lark = international.
 const BRAND_ENDPOINTS = {
   feishu: { label: 'Feishu 飞书', accounts: 'https://accounts.feishu.cn', open: 'https://open.feishu.cn' },
@@ -72,9 +88,10 @@ export const config = {
   larkCli: env.LARK_CLI_PATH ||
     (isSea ? extractLarkCli(dataDir) : path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli')),
   // Redirect URIs that connectors may register: full URIs (exact match), URIs ending in "/"
-  // (path prefix) or hosts (exact match, any path/port; meant for localhost). Stops someone registering their own client to phish a
-  // user's Feishu/Lark sign-in. "*" allows anything.
-  allowedRedirects: list(env.ALLOWED_REDIRECTS || [
+  // (path prefix), hosts (exact match, any path/port; meant for localhost) or "/regex/" (must match
+  // the whole URI). Stops someone registering their own client to phish a user's Feishu/Lark
+  // sign-in. "*" allows anything. Sets allowedRedirects (plain entries) and allowedRedirectPatterns.
+  ...redirectList(env.ALLOWED_REDIRECTS || [
     'https://claude.ai/api/mcp/auth_callback',
     'https://claude.com/api/mcp/auth_callback',
     'https://chatgpt.com/connector_platform_oauth_redirect',

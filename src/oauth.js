@@ -12,8 +12,9 @@ const CALLBACK_PATH = '/oauth/callback';
 export const callbackUrl = () => `${config.publicUrl}${CALLBACK_PATH}`;
 
 // A redirect URI is allowed if it exactly matches an allowed URI, starts with an allowed URI
-// that ends in "/" (a path prefix, e.g. ChatGPT's per-app callbacks), or its host is an allowed
-// host (exact match, no subdomains; meant for localhost, where clients pick their own port).
+// that ends in "/" (a path prefix, e.g. ChatGPT's per-app callbacks), matches an allowed
+// "/regex/" in full, or its host is an allowed host (exact match, no subdomains; meant for
+// localhost, where clients pick their own port).
 function redirectUriAllowed(uri) {
   const allowed = config.allowedRedirects;
   if (allowed.includes('*')) return true;
@@ -25,6 +26,8 @@ function redirectUriAllowed(uri) {
     if (protocol !== 'https:' && !local) return false;
     // Compare the normalized form too, so "../" can't step outside the prefix.
     if (allowed.some((a) => a.endsWith('/') && a.includes('://') && uri.startsWith(a) && url.href.startsWith(a))) return true;
+    // Likewise a pattern must match both as given and normalized.
+    if (config.allowedRedirectPatterns.some((re) => re.test(uri) && re.test(url.href))) return true;
     return allowed.some((h) => !h.includes('/') && hostname === h);
   } catch { return false; }
 }
