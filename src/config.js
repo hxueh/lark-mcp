@@ -72,8 +72,9 @@ export const config = {
   larkCli: env.LARK_CLI_PATH ||
     (isSea ? extractLarkCli(dataDir) : path.join(root, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli')),
   // Redirect URIs that connectors may register: full URIs (exact match), URIs ending in "/"
-  // (path prefix) or hosts (exact match, any path/port; meant for localhost). Stops someone registering their own client to phish a
-  // user's Feishu/Lark sign-in. "*" allows anything.
+  // (path prefix), URIs with "*" in them (each "*" stands for any characters but / ? # @ \) or
+  // hosts (exact match, any path/port; meant for localhost). Stops someone registering their own
+  // client to phish a user's Feishu/Lark sign-in. "*" on its own allows anything.
   allowedRedirects: list(env.ALLOWED_REDIRECTS || [
     'https://claude.ai/api/mcp/auth_callback',
     'https://claude.com/api/mcp/auth_callback',
